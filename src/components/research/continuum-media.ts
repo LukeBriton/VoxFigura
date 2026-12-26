@@ -737,6 +737,56 @@ export async function cellMovie(
   }
 }
 
+// The browser renders to the project clock. Desktop Tract2Vox-Lite returns its native rate.
+export function plannedStimulusRateHz(synthesis: 'vtl' | 'neural', staticWeb: boolean): number {
+  return synthesis === 'neural' && !staticWeb ? 24_000 : SAMPLE_RATE_HZ;
+}
+
+/**
+ * Both pack rates describe the individual WAVs, independently of the project and joined sequence.
+ * A single observed rate wins, even for partial renders. A mixed pack keeps its nominal rate.
+ * In both cases an unrendered row stays "planned" with no sample count.
+ */
+export function stimulusAudioMetadata(
+  cells: readonly { key: string; filename: string; durationS: number | null }[],
+  headers: Readonly<Record<string, WavHeaderSummary & { filename: string }>>,
+  plannedRateHz: number,
+) {
+  const current = cells.map(cell => {
+    const header = headers[cell.key];
+    return header?.filename === cell.filename && header.numSamples > 0 ? header : undefined;
+  });
+  const rates = current.flatMap(header => header ? [header.sampleRateHz] : []);
+  const mixed = new Set(rates).size > 1;
+  const rateHz = mixed ? plannedRateHz : rates[0] ?? plannedRateHz;
+  let status: 'planned' | 'partial' | 'measured' | 'mixed' = 'planned';
+  if (mixed) status = 'mixed';
+  else if (rates.length) status = rates.length === cells.length ? 'measured' : 'partial';
+  return {
+    stimulus_sample_rate_hz: rateHz,
+    stimulus_sample_rate_status: status,
+    rows: cells.map((cell, i) => {
+      const header = current[i];
+      const duration = header?.durationS ?? cell.durationS;
+      return {
+        filename: cell.filename,
+        sample_rate_hz: header?.sampleRateHz ?? rateHz,
+        sample_rate_source: header ? 'wav' : 'planned',
+        num_samples: header?.numSamples,
+        duration_ms: duration == null ? undefined : Math.round(duration * 1000),
+      };
+    }),
+  };
+}
+
+// Inspect the final, possibly gain-adjusted bytes once and pack those same bytes.
+export async function prepareStimulusWav(filename: string, file: File) {
+  const bytes = await file.arrayBuffer();
+  const header = inspectWavHeader(bytes);
+  if (!header?.numSamples) throw new Error(t('modal.export.formatFailed', { label: filename }));
+  return { filename, wav: new Uint8Array(bytes), header: { ...header, filename } };
+}
+
 export interface StimulusCsvRow {
   step_a: number;
   step_b: number;
@@ -772,14 +822,14 @@ export function buildStimulusCsv(rows: readonly StimulusCsvRow[]): string {
 export async function buildStimulusZip(params: {
   bundleJson: string;
   csvText: string;
-  wavFiles: ReadonlyArray<{ filename: string; wav: File }>;
+  wavFiles: ReadonlyArray<{ filename: string; wav: File | Uint8Array }>;
 }): Promise<Blob> {
   const entries: Record<string, Uint8Array> = {
     'manifest.json': strToU8(params.bundleJson),
     'acoustic_table.csv': strToU8(params.csvText),
   };
   for (const item of params.wavFiles) {
-    entries[`wav/${item.filename}`] = new Uint8Array(await item.wav.arrayBuffer());
+    entries[`wav/${item.filename}`] = item.wav instanceof Uint8Array ? item.wav : new Uint8Array(await item.wav.arrayBuffer());
   }
   const zipped = zipSync(entries, { level: 0 });
   const copy = new Uint8Array(zipped.byteLength);

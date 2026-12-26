@@ -24,6 +24,8 @@ import {
   needsContinuumAnalysis,
   originalEndpointAudio,
   peakContinuumWav,
+  plannedStimulusRateHz,
+  prepareStimulusWav,
   presetAudioCache,
   received,
   referenceFramesFromM27,
@@ -32,6 +34,7 @@ import {
   resolveContinuumSource,
   sourceControls,
   sourceTrajectory,
+  stimulusAudioMetadata,
   timeWarp,
   validPose,
   type ContinuumAxisKind,
@@ -1098,7 +1101,7 @@ function buildEndpointLandmarks(
   ];
 }
 
-const stimulusSampleRateHz = computed(() => (synthesis.value === 'neural' ? 16000 : SAMPLE_RATE_HZ));
+const stimulusSampleRateHz = computed(() => plannedStimulusRateHz(synthesis.value, __APP_STATIC_WEB__));
 const hasPhonationAxis = computed(() => axes.value.some((a) => a.kind === 'phonation'));
 
 const continuumManifest = computed(() => {
@@ -2293,11 +2296,12 @@ async function renderSequence(mode: 'synth' | 'play' | 'download-seq' | 'zip'): 
       const wavFiles = await Promise.all(
         cells.map(async (cell, idx) => {
           const wav = peak ? await peakContinuumWav(results[idx].wav) : results[idx].wav;
-          return { filename: cell.filename, wav };
+          return prepareStimulusWav(cell.filename, wav);
         }),
       );
       if (!current()) return;
-      const bundle = buildStimulusBundle();
+      const headers = Object.fromEntries(cells.map((cell, idx) => [cell.key, wavFiles[idx].header]));
+      const bundle = buildStimulusBundle(headers);
       if (!bundle) return;
       const csvText = buildStimulusCsv(bundle.acoustic_table);
       const zipBlob = await buildStimulusZip({
@@ -2347,17 +2351,18 @@ async function renderSequence(mode: 'synth' | 'play' | 'download-seq' | 'zip'): 
   }
 }
 
-function buildStimulusBundle() {
+function buildStimulusBundle(headers = renderedWavMeta.value) {
   const manifest = continuumManifest.value;
   if (!manifest || axisError.value) return null;
   const spkChoice = resolveUniformSpeakerRef(audioA.value, audioB.value, speakerRefMode.value);
+  const { rows: audioRows, ...rates } = stimulusAudioMetadata(matrixCells.value, headers, stimulusSampleRateHz.value);
   return {
     schema: 'vocalcut/continuum-stimulus-pack',
     generated_at: new Date().toISOString(),
     compute_device: store.computeDevice.value,
     geometry_source: contoursSource.value,
     project_timebase_hz: SAMPLE_RATE_HZ,
-    stimulus_sample_rate_hz: stimulusSampleRateHz.value,
+    ...rates,
     axes: axes.value.map((axis) => ({
       dimension: axis.id,
       kind: axis.kind,
@@ -2395,7 +2400,7 @@ function buildStimulusBundle() {
     },
     manifest: {
       ...manifest,
-      sample_rate_hz: stimulusSampleRateHz.value,
+      sample_rate_hz: rates.stimulus_sample_rate_hz,
       cells: manifest.cells.map(({ f0_target: _target, glottis, ...cell }) => {
         const viewCell = matrixCells.value.find((item) => item.stepA === cell.step_a && item.stepB === cell.step_b);
         return {
@@ -2409,22 +2414,12 @@ function buildStimulusBundle() {
         };
       }),
     },
-    acoustic_table: matrixCells.value.map((c) => {
-      const actualWav = renderedWavMeta.value[c.key];
-      const sr = actualWav?.sampleRateHz ?? stimulusSampleRateHz.value;
-      const durMs = actualWav
-        ? Math.round(actualWav.durationS * 1000)
-        : c.durationS == null
-          ? undefined
-          : Math.round(c.durationS * 1000);
+    acoustic_table: matrixCells.value.map((c, i) => {
       return {
         step_a: c.stepA,
         step_b: c.stepB,
-        filename: actualWav?.filename ?? c.filename,
-        sample_rate_hz: sr,
-        num_samples: actualWav?.numSamples,
+        ...audioRows[i],
         f0_hz: c.f0Hz,
-        duration_ms: durMs,
         pressure_pa: c.pressurePa ?? undefined,
         lip_width: c.extras.lip_width,
         larynx_height_cm: c.extras.larynx_height,
