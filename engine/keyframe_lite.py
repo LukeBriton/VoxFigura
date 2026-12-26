@@ -31,6 +31,7 @@ from validation import (
     M27_MIN_PA,
     M27_PARAM_NAMES,
     M27_UNITS,
+    SAMPLE_RATE_HZ,
     TRACT19_JD2_MAX,
     TRACT19_JD2_MIN,
     TRACT19_JD2_NAMES,
@@ -57,6 +58,8 @@ _CACHED_BANK = None
 _CACHED_BANK_KEY = None
 _CACHED_BUILTIN_M33_BANK = None
 _CACHED_BUILTIN_M33_CHECKED = False
+_PAUSE_GLIDE_MAX_SMP = 85 * SAMPLE_RATE_HZ // 1000
+_PAUSE_BRIDGE_MAX_SMP = 145 * SAMPLE_RATE_HZ // 1000
 _VOWELS_CH = frozenset("aeiouyɑæɐɒɔəɚɛɜɝɤɨɪɵøœʉʊʌɿʅʮʯɯᴀᴇɶ")
 
 
@@ -1209,6 +1212,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     segments: List[SegmentEvent] = []
     targets: Dict[int, np.ndarray] = {}
     masks: Dict[int, np.ndarray] = {}
+    pause_lengths_smp: Dict[int, int] = {}
     roles: List[str] = []
     allow_onset_nasal_flags: List[bool] = []
     locks = np.zeros((size, 27), dtype=np.float64)
@@ -1680,6 +1684,9 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
 
         targets[id(seg)] = kf26_target
         masks[id(seg)] = w26_mask
+        if silent:
+            # Subtracting timestamps in seconds can put an exact 85 or 145 ms pause over the limit.
+            pause_lengths_smp[id(seg)] = end - start
         segments.append(seg)
         roles.append(role)
         allow_onset_nasal_flags.append(allow_onset_nasal)
@@ -2501,8 +2508,9 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             rep_seg = group[0][0]
             if not rep_seg.is_sil or g_idx == 0 or g_idx == len(phone_groups) - 1:
                 continue
-            gap_dur_sec = float(group[-1][0].end_sec - group[0][0].start_sec)
-            if gap_dur_sec <= 0.0 or gap_dur_sec > 0.145:
+            # Only stop phases are grouped, so each silence is a single event.
+            gap_smp = pause_lengths_smp[id(rep_seg)]
+            if gap_smp > _PAUSE_BRIDGE_MAX_SMP:
                 continue
             g_idxs = np.flatnonzero((frame_t50 >= group[0][0].start_sec) & (frame_t50 < group[-1][0].end_sec))
             if g_idxs.size == 0:
@@ -2516,7 +2524,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             u = np.linspace(1.0 / (g_span + 1), g_span / (g_span + 1), g_span, dtype=np.float32)
             w = (0.5 * (1.0 - np.cos(np.pi * u)))[:, None]
             glide_20 = (1.0 - w) * left_20[None, :] + w * right_20[None, :]
-            if gap_dur_sec <= 0.085:
+            if gap_smp <= _PAUSE_GLIDE_MAX_SMP:
                 raw_base_33[g_s0:g_s1, :20] = glide_20
             else:
                 alpha_relax = np.float32(0.20 * (0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 2.0, g_span, dtype=np.float32)))))[:, None]
@@ -3250,7 +3258,9 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         # Mirror short-pause coarticulation bridge (<= 145 ms) onto the 26D Web baseline.
         frame_t50_26 = centers / float(hz)
         for seg_idx, seg in enumerate(segments):
-            if not seg.is_sil or seg_idx == 0 or seg_idx == len(segments) - 1 or seg.duration > 0.145:
+            if not seg.is_sil or seg_idx == 0 or seg_idx == len(segments) - 1:
+                continue
+            if pause_lengths_smp[id(seg)] > _PAUSE_BRIDGE_MAX_SMP:
                 continue
             s_idxs = np.flatnonzero((frame_t50_26 >= seg.start_sec) & (frame_t50_26 < seg.end_sec))
             if s_idxs.size == 0:
