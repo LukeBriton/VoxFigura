@@ -371,6 +371,28 @@ describe('M33 browser DSP & coordinate parity', () => {
     expect(out.every((v) => Number.isFinite(v) && v >= -1 && v <= 1)).toBe(true);
   });
 
+  // The carrier bin moves from low to mid (cue 161) or mid to singing (cue 162).
+  it.each([
+    { hz: 500, cue: 161, first: { alphaPharynx: 0.79998 }, second: { alphaPharynx: 0.80002 } },
+    { hz: 2218.75, cue: 162, first: { alphaPharynx: 0.9, alphaOral: 0.91427 }, second: { alphaPharynx: 0.9, alphaOral: 0.91430 } },
+    { hz: 2375, cue: 162, first: { alphaPharynx: 0.8, fBreakHz: 1500.02 }, second: { alphaPharynx: 0.8, fBreakHz: 1499.98 } },
+  ])('VTLN cache keeps distinct band edges at $hz Hz', ({ hz, cue, first, second }) => {
+    const wav = Float32Array.from({ length: 1280 }, (_, i) => 0.25 * Math.sin(2 * Math.PI * hz * i / 16000));
+    const a = extractM33Acoustic165(wav, first).acoustic165;
+    const b = extractM33Acoustic165(wav, second).acoustic165;
+    expect(b[165 + cue] - a[165 + cue]).toBeGreaterThan(0.1);
+    expect(extractM33Acoustic165(wav, first).acoustic165).toEqual(a);
+  });
+
+  it('VTLN cache keeps distinct mel weights within one bin', () => {
+    const wav = Float32Array.from({ length: 1280 }, (_, i) => 0.25 * Math.sin(2 * Math.PI * 180 * i / 16000));
+    const a = computeM33LogMelMean(wav, { alphaPharynx: 0.86, alphaOral: 0.94 });
+    const b = computeM33LogMelMean(wav, { alphaPharynx: 0.860031, alphaOral: 0.94 });
+    expect(a).toBeDefined();
+    expect(b).toBeDefined();
+    expect(b).not.toEqual(a);
+  });
+
   it('computes physiological two-slope Fitch-Giedd VTLN and optional melMeanRef identically to Python', () => {
     const maleF0 = new Float32Array(30).fill(135);
     const vAll = new Float32Array(30).fill(1);

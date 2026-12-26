@@ -104,10 +104,8 @@ function getM33AcousticTables(
   fBreakHz = VTLN_DEFAULT_BREAK_HZ,
 ): M33AcousticTables {
   const isIdentity = Math.abs(alphaPharynx - 1.0) < 1e-4 && Math.abs(alphaOral - 1.0) < 1e-4;
-  const ap = isIdentity ? 1.0 : Math.round(alphaPharynx * 1e4) / 1e4;
-  const ao = isIdentity ? 1.0 : Math.round(alphaOral * 1e4) / 1e4;
-  const fb = Math.round(fBreakHz * 10) / 10;
-  const key = isIdentity ? '1.0|1.0|1800.0' : `${ap.toFixed(4)}|${ao.toFixed(4)}|${fb.toFixed(1)}`;
+  // Match the warp inputs exactly. Even a small change can move a band edge across an FFT bin.
+  const key = isIdentity ? 'identity' : `${alphaPharynx}|${alphaOral}|${fBreakHz}`;
   const cached = M33_AC165_TABLE_CACHE.get(key);
   if (cached) {
     M33_AC165_TABLE_CACHE.delete(key);

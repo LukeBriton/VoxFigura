@@ -39,6 +39,28 @@ class TestFitchGieddVtln(unittest.TestCase):
         self.assertEqual(base.shape, explicit_one.shape)
         self.assertTrue(np.array_equal(base, explicit_one))
 
+    def test_vtln_cache_keeps_distinct_band_edges(self) -> None:
+        # Each pair moves the carrier bin from low to mid (cue 161) or mid to singing (cue 162).
+        for hz, cue, first, second in (
+            (500.0, 161, dict(alpha_pharynx=0.79998), dict(alpha_pharynx=0.80002)),
+            (2218.75, 162, dict(alpha_pharynx=0.9, alpha_oral=0.91427), dict(alpha_pharynx=0.9, alpha_oral=0.91430)),
+            (2375.0, 162, dict(alpha_pharynx=0.8, f_break_hz=1500.02), dict(alpha_pharynx=0.8, f_break_hz=1499.98)),
+        ):
+            with self.subTest(hz=hz):
+                wav = (0.25 * np.sin(2 * np.pi * hz * np.arange(1280) / 16000)).astype(np.float32)
+                a = extract_m33_acoustic_165_np(wav, **first)
+                b = extract_m33_acoustic_165_np(wav, **second)
+                self.assertGreater(float(b[0, 1, cue] - a[0, 1, cue]), 0.1)
+                np.testing.assert_array_equal(extract_m33_acoustic_165_np(wav, **first), a)
+
+    def test_vtln_cache_keeps_distinct_mel_weights_within_one_bin(self) -> None:
+        wav = _synth_vowel_wave(180.0)
+        a = compute_m33_log_mel_mean_np(wav, alpha_pharynx=0.86, alpha_oral=0.94)
+        b = compute_m33_log_mel_mean_np(wav, alpha_pharynx=0.860031, alpha_oral=0.94)
+        self.assertIsNotNone(a)
+        self.assertIsNotNone(b)
+        self.assertFalse(np.array_equal(a, b))
+
     def test_auto_estimator_deadzone_monotonicity_and_creak_immunity(self) -> None:
         # 1) Adult males <= 150 Hz remain strictly unwarped
         male_f0 = np.full(40, 140.0, dtype=np.float32)

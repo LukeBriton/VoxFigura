@@ -433,7 +433,8 @@ def _get_ac165_tables(
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     global _AC165_CACHE
     is_identity = abs(float(alpha_pharynx) - 1.0) < 1e-4 and abs(float(alpha_oral) - 1.0) < 1e-4
-    key = (round(float(alpha_pharynx), 4), round(float(alpha_oral), 4), round(float(f_break_hz), 1))
+    # Match the warp inputs exactly. Even a small change can move a band edge across an FFT bin.
+    key = (float(alpha_pharynx), float(alpha_oral), float(f_break_hz))
     with _AC165_CACHE_LOCK:
         if is_identity and _AC165_CACHE is not None:
             return _AC165_CACHE
