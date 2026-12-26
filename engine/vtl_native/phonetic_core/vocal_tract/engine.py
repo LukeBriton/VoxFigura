@@ -462,6 +462,14 @@ class Engine:
         freq=np.arange(4096)*self.sr/4096
         db=20*np.log10(np.maximum(mag,1e-10))
         stop=min(len(db), int(np.searchsorted(freq,12000,side='right'))+1) if full else 513
+        if full:
+            # VTL 2.4 TlModel::getSpectrum fills the positive-frequency
+            # tail with 1e-9 starting at floor(10 kHz / bin spacing).
+            # Exclude that padding before prominence and distance selection.
+            # Keep the full response for callers and accept wider-band kernels.
+            solved=int(10000 / freq[1])
+            if solved < stop and np.allclose(mag[solved:2049],1e-9,rtol=1e-12,atol=0):
+                stop=solved
         peaks,_=find_peaks(db[:stop],prominence=3,distance=8)
         peaks=peaks[(freq[peaks]>100)&(freq[peaks]<=12000)]
         if not full:peaks=peaks[:4]
