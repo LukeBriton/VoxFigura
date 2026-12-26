@@ -94,6 +94,32 @@ flowchart TD
 - **WavLM 感受野对称对齐**：送入 `WavLMModel` 或可微 `extract_wavlm_l6_differentiable` 前，在波形左右各对称补零 40 样点（总计补 `80` 样点），使 CNN 特征提取器的输出帧长严格对齐 $T$ 帧，随后裁剪或零填充至 `target_frames = T`。
 - **零 WavLM 轻量前端中心对齐 (`PureLogMel50Hz` / `VoiceQualityFrontend50Hz`)**：采用 `n_fft = 1024`、`win_length = 640`、`hop_length = 320`、`center = False` 配合手动反射填充 `pad_left = (1024 - 320) // 2 = 352`、`pad_right = 352`，使每帧 STFT 中心严格落在 `(k + 0.5) * 320` 样点上，实现与 WavLM 第 0 到 24 层帧心的 1:1 时间锁定。
 
+### 2.4 可选的元音连续统分析 · Optional vowel continuum analysis · 任意の母音連続体分析
+
+[`scripts/continuum_sampling.py`](../scripts/continuum_sampling.py) · [Tests](../engine/tests/test_continuum_sampling.py) · Python 3.11+ · [Native VTL](../CONTRIBUTING.md) · JD2 · 65 sections · `manual_root=true`
+
+```sh
+python -B -X utf8 scripts/continuum_sampling.py i a --steps 9 --diagnose -o ia.json
+python -B -m unittest discover -s engine/tests -p test_continuum_sampling.py
+```
+
+- **中文**　在仓库根目录用引擎 Python 环境运行。两个 IPA 元音取自[内置构型](../assets/web-synthesis/ipa-recorded-poses.json)，可用 `-h` 查看。输出新建 UTF-8 JSON，2–51 格，默认 9 格。只分析静态传递谱，不合成声音，不更改工作台。等折线弧长不能保证格间弦长相同或听觉等距。
+- **English**　Run from the repository root with the engine Python environment. Choose two built-in IPA vowels (`-h`) and a new UTF-8 JSON file. Use 2–51 positions, default 9. This static analysis produces no audio and leaves the workbench unchanged. Equal polygonal arc lengths need not give equal chords or perceptual intervals.
+- **日本語**　リポジトリのルートでエンジン用の Python 環境を使います。内蔵 IPA 母音を 2 個選び（`-h`）、新規の UTF-8 JSON ファイルを指定します。位置は 2–51 点、既定は 9 点です。静的な解析で、音声の生成やワークベンチの変更はありません。折れ線上の等弧長は、等しい弦長や知覚上の等間隔を保証しません。
+
+**`voxfigura/continuum-sampling/1`**
+
+| 字段 / Field / 項目 | 复算方法 / Reproduction / 再計算 |
+| --- | --- |
+| `source` · `geometry` · `parameters` | 资源指纹、设置、列顺序与单位 / Resource hashes, settings, column order and units / 資源のハッシュ、設定、列順、単位 |
+| `nodes` · `node_ids` | 从 0 起索引。每个 α 实测 / Zero-based indices. Each α is measured / 0 始まりの添字。各 α で実測。`requested → validated → limited` |
+| `transfer_db` · `bands_db` | [100, 4900) Hz，24 × 200 Hz。带内平均 dB，再减 24 带均值 / Average dB within each band, then subtract the mean across bands / 帯域内の dB 平均から全帯域の平均を引く |
+| `grids` · `plans` | `uniform` uses α = j/(K−1). `arc17/arc33` invert cumulative RMS chords of `bands_db` on 17/33 uniform nodes by linear interpolation. `node_ids` preserve order. `request_span/limited_span` divide differences by each parameter range. `spectrum_db` uses mean-centered bins. `area_cm2` uses 50 tube sections. `cv` = population SD / mean, `null` if mean ≤ 10⁻⁸. |
+| `fallback` | 总长为零、≤ 0.001 dB × 段数或归一增量 ≤ 10⁻¹⁰ 时回到均匀 α / Uniform α for zero length, mean chord ≤ 0.001 dB or a normalized increment ≤ 10⁻¹⁰ / 全長ゼロ、平均弦長 ≤ 0.001 dB、正規化した増分 ≤ 10⁻¹⁰ の場合は均等な α |
+| `--diagnose` | 加测 65/129 点 / Adds 65/129 nodes / 65/129 点を追加。`refinement_db` = two half-chords − coarse chord. `growth_fraction` = sum of refinements / finer total. `max_chord_index` starts at 0. |
+
+**数值提醒 / Numerical flags / 数値上の注意**　`short_chord_*` ≤ 0.001 dB. `length_sensitive` if 65→129 growth > 10%. K = 9 only, `position_sensitive` if max |α₁₇ − α₃₃| > 1/32 and `uneven_control_*` for a step outside [1/32, 3/8]. A coarse grid can miss local turns even when the reported positions agree.
+
 ---
 
 ## 第 3 章 物理控制空间与张量契约（M27 / M22 / KF26）
