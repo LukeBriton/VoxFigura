@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TextGridDocument, TextGridInterval } from '@vocalcut/core';
+import { currentLocale, setLocale } from '@/i18n';
 import {
   DIPLOPHONIA_MODE_OPTIONS,
   VOQS_BUILTIN_PRESET_DEFAULTS,
@@ -15,6 +16,7 @@ import {
   isMixerPresetDisabled,
   isMixerPresetExperimental,
   mixerAnchors,
+  mixerPhysicalLabel,
   normalizeMixerPreset,
   parsePresetTitle,
   resolveMixerHandoffSource,
@@ -26,6 +28,29 @@ function grid(intervals: TextGridInterval[]): TextGridDocument {
     kind: 'IntervalTier', name: 'phones', xmin: 0, xmax: intervals[intervals.length - 1].xmax, intervals,
   }] };
 }
+
+describe('physical renderer labels', () => {
+  it('preserves an older response and distinguishes direct M27 from fallback', async () => {
+    expect(mixerPhysicalLabel()).toBeUndefined();
+    expect(mixerPhysicalLabel([])).toBeUndefined();
+    expect(mixerPhysicalLabel(JSON.parse('["m33","unknown"]'))).toBeUndefined();
+    expect(mixerPhysicalLabel(JSON.parse('"m33"'))).toBeUndefined();
+    expect(mixerPhysicalLabel(['m27'])).toBe('VTL 2.4 (M27)');
+    expect(mixerPhysicalLabel(['m33', 'm33'])).toBe('VTL M33');
+    const previous = currentLocale.value;
+    try {
+      for (const [locale, marker] of [['zh-CN', '回退'], ['en', 'fallback'], ['ja', '切替']]) {
+        await setLocale(locale, { persist: false });
+        const fallback = mixerPhysicalLabel(['m27_fallback']);
+        expect(fallback).toContain(marker);
+        expect(mixerPhysicalLabel(['m33', 'm27_fallback'])).toBe('VTL M33 + ' + fallback);
+        expect(mixerPhysicalLabel(['m27_fallback', 'm33'])).toBe(fallback + ' + VTL M33');
+      }
+    } finally {
+      await setLocale(previous, { persist: false });
+    }
+  });
+});
 
 describe('调音台 TextGrid 对齐', () => {
   const a = grid([{ xmin: 0, xmax: 0.3, text: 's' }, { xmin: 0.3, xmax: 1, text: 'wan' }]);

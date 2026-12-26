@@ -432,11 +432,26 @@ export interface MixerAlignInfo {
   dur_ratio?: number;
 }
 
+export type MixerPhysicalRenderer = 'm33' | 'm27' | 'm27_fallback';
+
+export function mixerPhysicalLabel(renderers?: readonly MixerPhysicalRenderer[]): string | undefined {
+  if (!Array.isArray(renderers) || !renderers.length) return undefined;
+  const labels = {
+    m33: 'VTL M33',
+    m27: 'VTL 2.4 (M27)',
+    m27_fallback: t('research.mixer.synth.fallback'),
+  };
+  if (!renderers.every(id => Object.hasOwn(labels, id))) return undefined;
+  return [...new Set<MixerPhysicalRenderer>(renderers)].map(id => labels[id]).join(' + ');
+}
+
 export interface MixerRender {
   audio_base64: string;
   rate_hz: number;
+  physical_renderers?: MixerPhysicalRenderer[];
   baseline_audio_base64?: string;
   baseline_rate_hz?: number;
+  baseline_physical_renderers?: MixerPhysicalRenderer[];
   label: string;
   device_effective: MixerDevice;
   synth_ms?: number;

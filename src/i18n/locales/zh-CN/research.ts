@@ -255,6 +255,8 @@ const research = {
   "research.mixer.spec9.SHIM": "振幅抖动",
   "research.mixer.synth.neural": "神经声码器 (Tract2Vox-Lite)",
   "research.mixer.synth.physical": "物理声道 (VocalTractLab 2.4)",
+  "research.mixer.synth.fallback": "VTL 2.4（M27 回退）",
+  "research.mixer.synth.fallbackNote": "M33 物理渲染不可用。回退声源使用 M27 投影，未直接传递 TRX、TRY、LH、REG、DP、ASP_G 和 ASP_TILT。",
   "research.mixer.device.gpu": "本地 GPU",
   "research.mixer.device.cpu": "本地 CPU",
   "research.mixer.err.endpointMissing": "当前运行的工作台引擎尚未加载发声调音台接口，请重启本地引擎。",

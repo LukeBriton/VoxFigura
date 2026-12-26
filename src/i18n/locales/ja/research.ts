@@ -257,6 +257,8 @@ const research: Record<ResearchMessageKey, string> = {
   "research.mixer.spec9.SHIM": "振幅揺らぎ",
   "research.mixer.synth.neural": "ニューラルボコーダー (Tract2Vox-Lite)",
   "research.mixer.synth.physical": "物理声道 (VocalTractLab 2.4)",
+  "research.mixer.synth.fallback": "VTL 2.4（M27 に切替）",
+  "research.mixer.synth.fallbackNote": "M33 の物理合成を利用できなかったため、一部またはすべての音源を M27 で合成しました。M27 には TRX、TRY、LH、REG、DP、ASP_G、ASP_TILT が直接渡されません。",
   "research.mixer.device.gpu": "ローカル GPU",
   "research.mixer.device.cpu": "ローカル CPU",
   "research.mixer.err.endpointMissing": "実行中のエンジンに発声ミキサーAPIが読み込まれていません。ローカルエンジンを再起動してください。",

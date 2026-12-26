@@ -257,6 +257,8 @@ const research: Record<ResearchMessageKey, string> = {
   "research.mixer.spec9.SHIM": "Shimmer",
   "research.mixer.synth.neural": "Neural Vocoder (Tract2Vox-Lite)",
   "research.mixer.synth.physical": "Physical Vocal Tract (VocalTractLab 2.4)",
+  "research.mixer.synth.fallback": "VTL 2.4 (M27 fallback)",
+  "research.mixer.synth.fallbackNote": "Physical M33 rendering was unavailable. Sources rendered through the M27 fallback omit direct control of TRX, TRY, LH, REG, DP, ASP_G and ASP_TILT.",
   "research.mixer.device.gpu": "Local GPU",
   "research.mixer.device.cpu": "Local CPU",
   "research.mixer.err.endpointMissing": "The running engine has not loaded the Voice Quality Mixer endpoint. Please restart the local engine.",

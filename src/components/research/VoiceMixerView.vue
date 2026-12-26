@@ -7,6 +7,7 @@ import type {
   MixerDevice,
   MixerHandoffSource,
   MixerMeta,
+  MixerPhysicalRenderer,
   MixerRender,
   MixerSynth,
 } from './voice-mixer';
@@ -15,10 +16,11 @@ type Mode = 'preset' | 'dual';
 type InputId = 'preset' | 'a' | 'b';
 type AlignMode = 'dtw' | 'transcript' | 'textgrid';
 type BgMode = 'waveform' | 'spectrogram';
+type MixerBaseline = { blob: Blob; renderers?: MixerPhysicalRenderer[] };
 type MixerOutputEntry = {
   url: string;
   blob: Blob;
-  baselineBlob: Blob | null;
+  baseline: MixerBaseline | null;
   baselineUrl: string | null;
   result: MixerRender;
 };
@@ -74,7 +76,7 @@ const persistedStatusNote = persistedRef('');
 const persistedOutputs = persistedShallowRef<Partial<Record<Mode, MixerOutputEntry>>>({});
 const persistedRawOrigins = persistedShallowRef<Partial<Record<InputId, Blob>>>({});
 const persistedTransferredBaselines = persistedShallowRef<Partial<Record<InputId, Blob>>>({});
-const persistedLocalBaselineCache = new Map<string, Blob>();
+const persistedLocalBaselineCache = new Map<string, MixerBaseline>();
 const persistedCompareExpanded = persistedRef(false);
 const persistedAbActiveSlot = persistedRef<'orig' | 'recon' | 'out'>('out');
 const persistedDualActiveSlot = persistedRef<'a' | 'b' | 'out'>('out');
@@ -132,6 +134,7 @@ import {
   localizeMixerSynth,
   mixerAnchors,
   mixerDeviceLabel,
+  mixerPhysicalLabel,
   mixerRequest,
   normalizeMixerPreset,
   parsePresetTitle,
@@ -230,6 +233,9 @@ const error = ref('');
 const statusNote = persistedStatusNote;
 const outputs = persistedOutputs;
 const output = computed(() => outputs.value[mode.value]);
+const outputRendererLabel = computed(() =>
+  mixerPhysicalLabel(output.value?.result.physical_renderers) ?? output.value?.result.label,
+);
 const rawOrigins = persistedRawOrigins;
 const transferredBaselines = persistedTransferredBaselines;
 const localBaselineCache = persistedLocalBaselineCache;
@@ -370,9 +376,21 @@ const dualGroups = computed<MixerGroup[]>(() => {
 const baseSlot = computed(() => mode.value === 'preset' ? 'preset' : 'a');
 const base = computed(() => audio.value[baseSlot.value]);
 const source = computed(() => (mode.value === 'dual' ? audio.value.b : null));
-const renderBaseline = computed(() => {
+const currentBaseline = computed(() => {
   const clipId = base.value?.analysis?.clip_id;
-  return output.value?.baselineBlob ?? (clipId ? localBaselineCache.get(`${clipId}:${synth.value}:${synthesisGainMode.value}`) : undefined);
+  return output.value?.baseline ?? (clipId ? localBaselineCache.get(`${clipId}:${synth.value}:${synthesisGainMode.value}`) : undefined);
+});
+const renderBaseline = computed(() => currentBaseline.value?.blob);
+const baselineRendererLabel = computed(() => mixerPhysicalLabel(currentBaseline.value?.renderers));
+const hasPhysicalFallback = computed(() =>
+  output.value?.result.physical_renderers?.includes('m27_fallback') ||
+  currentBaseline.value?.renderers?.includes('m27_fallback'),
+);
+const comparisonBaselineLabel = computed(() => {
+  if (!renderBaseline.value) return t('research.mixer.ui.cmpReconWs');
+  const label = baselineRendererLabel.value ??
+    localizeMixerSynth({ id: synth.value, label: voiceRenderLabels[synth.value] ?? synth.value }).label;
+  return t('research.mixer.ui.cmpReconBaseline', { synth: label });
 });
 const comparisonBaseline = computed(() => renderBaseline.value ?? transferredBaselines.value[baseSlot.value] ?? null);
 const baseDuration = computed(() => base.value?.analysis?.dur_sec ?? base.value?.duration ?? 3);
@@ -481,7 +499,7 @@ const statusBanner = computed(() => {
   if (working.value === 'render') return { kind: 'warn' as const, text: t('research.mixer.status.rendering') };
   if (output.value) {
     const res = output.value.result;
-    const parts = [res.label, mixerDeviceLabel(res.device_effective)];
+    const parts = [outputRendererLabel.value, mixerDeviceLabel(res.device_effective)];
     if (typeof res.synth_ms === 'number') parts.push(`${res.synth_ms.toFixed(0)} ms`);
     if (typeof res.out_dur_sec === 'number' && Math.abs(res.out_dur_sec - baseDuration.value) > 0.015) {
       parts.push(t('research.mixer.status.outDur', { sec: res.out_dur_sec.toFixed(2) }));
@@ -1312,12 +1330,12 @@ async function render() {
     const pcm = Uint8Array.from(atob(result.audio_base64), (character) => character.charCodeAt(0));
     const blob = new Blob([pcm], { type: 'audio/wav' });
     const cacheKey = `${options.clip_id}:${options.synth}:${options.audio_gain}`;
-    let baselineBlob: Blob | null = localBaselineCache.get(cacheKey) ?? null;
+    let baseline = localBaselineCache.get(cacheKey) ?? null;
     if (result.baseline_audio_base64) {
       const basePcm = Uint8Array.from(atob(result.baseline_audio_base64), (c) => c.charCodeAt(0));
-      baselineBlob = new Blob([basePcm], { type: 'audio/wav' });
-      localBaselineCache.set(cacheKey, baselineBlob);
-    } else if (!baselineBlob) {
+      baseline = { blob: new Blob([basePcm], { type: 'audio/wav' }), renderers: result.baseline_physical_renderers };
+      localBaselineCache.set(cacheKey, baseline);
+    } else if (!baseline) {
       try {
         const fallbackPresetId = getFirstAvailablePresetId() || 'modal';
         const fbRes = await mixerRequest<MixerRender>(
@@ -1341,17 +1359,17 @@ async function render() {
         );
         if (!controller.signal.aborted && fbRes.audio_base64) {
           const fbPcm = Uint8Array.from(atob(fbRes.audio_base64), (c) => c.charCodeAt(0));
-          baselineBlob = new Blob([fbPcm], { type: 'audio/wav' });
-          localBaselineCache.set(cacheKey, baselineBlob);
+          baseline = { blob: new Blob([fbPcm], { type: 'audio/wav' }), renderers: fbRes.physical_renderers };
+          localBaselineCache.set(cacheKey, baseline);
         }
       } catch {
         // Transferred baseline or raw audio comparison remains available
       }
     }
-    const baselineUrl = baselineBlob ? URL.createObjectURL(baselineBlob) : null;
+    const baselineUrl = baseline ? URL.createObjectURL(baseline.blob) : null;
     outputs.value = {
       ...outputs.value,
-      [target]: { url: URL.createObjectURL(blob), blob, baselineBlob, baselineUrl, result },
+      [target]: { url: URL.createObjectURL(blob), blob, baseline, baselineUrl, result },
     };
   } catch (cause) {
     if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : t('research.mixer.err.renderFailed');
@@ -3030,7 +3048,7 @@ onBeforeUnmount(() => {
             <div class="mx-curve-title-group">
               <span>{{ mode === 'preset' ? t('research.mixer.ui.step4Preset') : t('research.mixer.ui.step4Dual') }}</span>
               <span v-if="output" class="metric-chip mono">
-                {{ output.result.label }} · {{ mixerDeviceLabel(output.result.device_effective) }}
+                {{ outputRendererLabel }} · {{ mixerDeviceLabel(output.result.device_effective) }}
                 <template v-if="typeof output.result.synth_ms === 'number'">
                   · {{ output.result.synth_ms.toFixed(0)}}{{ ' ms' }}
                 </template>
@@ -3087,6 +3105,9 @@ onBeforeUnmount(() => {
           </header>
 
           <div class="p-body mx-compare-body">
+            <div v-if="hasPhysicalFallback" role="status" class="mx-fallback-note">
+              {{ t('research.mixer.synth.fallbackNote') }}
+            </div>
             <!-- Mode 1: Original / Reconstructed Baseline / Modulated Result -->
             <div v-if="mode === 'preset'" class="mx-compare-grid" :class="output?.baselineUrl ? 'cols-3' : 'cols-2'">
               <div class="mx-cmp-slot" :class="{ highlight: abActiveSlot === 'orig' && cmpOrigRef?.isPlaying() }">
@@ -3108,7 +3129,10 @@ onBeforeUnmount(() => {
                 class="mx-cmp-slot"
                 :class="{ highlight: abActiveSlot === 'recon' && cmpReconPresetRef?.isPlaying() }"
               >
-                <div class="mx-cmp-label">{{ t('research.mixer.ui.slotReconHead') }}</div>
+                <div class="mx-cmp-label">
+                  {{ t('research.mixer.ui.slotReconHead') }}
+                  <template v-if="baselineRendererLabel"> · {{ baselineRendererLabel }}</template>
+                </div>
                 <MixerAudioPlayer
                   ref="cmpReconPresetRef"
                   :src="output.baselineUrl"
@@ -3207,7 +3231,7 @@ onBeforeUnmount(() => {
                 :reconstructed-blob="comparisonBaseline"
                 :after-blob="output?.blob ?? null"
                 :raw-label="mode === 'preset' ? t('research.mixer.cmp.rawDefault') : t('research.mixer.ui.cmpRawDual')"
-                :reconstructed-label="renderBaseline ? t('research.mixer.ui.cmpReconBaseline', { synth: localizeMixerSynth({ id: synth, label: voiceRenderLabels[synth] ?? synth }).label }) : t('research.mixer.ui.cmpReconWs')"
+                :reconstructed-label="comparisonBaselineLabel"
                 :after-label="mode === 'preset' ? t('research.mixer.ui.cmpAfterPreset', { name: parsePresetTitle(preset?.label ?? t('research.mixer.ui.cmpAfterPresetFallback')).zh }) : t('research.mixer.ui.cmpAfterDual')"
                 :applied-curve="appliedCurve ?? []"
                 :voiced-gate="base.analysis?.voiced_gate ?? []"
@@ -4365,6 +4389,13 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 9px;
+}
+
+.mx-fallback-note {
+  color: var(--text);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .mx-compare-grid {

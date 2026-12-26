@@ -132,6 +132,8 @@
 - **时变发声态调制与双人声音迁移（`engine/voice_morph_bridge.py`）**：
   - `GET /models/voice-morph`：返回内置与用户自定义发声态预设元数据。出口预设在 Python 引擎边界统一完成 `dPa → Pa` 换算，返回 `source9_phys_pa`（长度 9，第 0 维 `pr_pa` 范围 `0..1600 Pa`）及具名对象 `source_params: { pr_pa, xb_cm, xt_cm, ca_cm2, lag_rad, ra, ps, fl_pct, shim_pct }`，不再对外暴露未带单位的 `dPa` 数组。
   - `POST /models/voice-morph`：分发时变发声态分析、曲线调制与预设保存/删除操作。
+    - 本地引擎物理渲染的 `physical_renderers` 对应 `audio_base64`，`baseline_physical_renderers` 对应 `baseline_audio_base64`（含 `render_baseline` 与附带基准）。每个数组按主声源、可选双音调副声源的顺序记录实际路径，基准缓存保留原路径。神经渲染与旧引擎可无这两项。
+    - `m33` 为原生 M33 物理合成，`m27` 为直接 VTL 2.4，`m27_fallback` 表示 M33 物理渲染不可用，改用 VTL 2.4。此投影未直接传递 TRX、TRY、LH、REG、DP、ASP_G、ASP_TILT。`engine_mode` 描述分析和调制的轨迹，不能据此或 48 kHz 采样率推断渲染器。
   - `POST /models/voice-transfer`：执行双人声道/声门/基频/音色多器官迁移渲染（`speaker`、`tract_all`、`glottis`、`f0_pr`）。
 - **降噪与基频提取（ONNX CPU）**：
   - `POST /models/dpdfnet?audio_gain=peak|original`（请求体为原始 WAV 字节）：调用 `DPDFNet` 对 48 kHz 音频按声道降噪，返回 `audio/wav`。

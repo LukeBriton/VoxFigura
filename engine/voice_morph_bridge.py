@@ -91,6 +91,28 @@ def _waveform_envelope_peaks(wav_16k: np.ndarray, n_bins: int = 240) -> List[flo
     return [round(p / mx, 4) for p in peaks]
 
 
+def _physical_label(renderers: Tuple[str, ...]) -> str:
+    # A second diplophonic source may take a different physical path.
+    labels = (SYNTHESIZERS_M33 if name == "m33" else SYNTHESIZERS for name in renderers)
+    return " + ".join(dict.fromkeys(item["physical"] for item in labels))
+
+
+@dataclass(frozen=True)
+class _RenderedAudio:
+    wav: bytes
+    rate: int
+    physical_renderers: Tuple[str, ...] = ()
+
+    def baseline_fields(self) -> Dict[str, Any]:
+        fields = {
+            "baseline_audio_base64": b64encode(self.wav).decode("ascii"),
+            "baseline_rate_hz": self.rate,
+        }
+        if self.physical_renderers:
+            fields["baseline_physical_renderers"] = list(self.physical_renderers)
+        return fields
+
+
 @dataclass
 class AnalyzedClip:
     clip_id: str
@@ -105,7 +127,7 @@ class AnalyzedClip:
     dur_sec: float
     n_frames: int
     invert_ms: float
-    baseline_cache: Dict[Tuple[str, str, str], Tuple[bytes, int]] = field(default_factory=dict)
+    baseline_cache: Dict[Tuple[str, str, str], _RenderedAudio] = field(default_factory=dict)
     m33_norm: Optional[np.ndarray] = None
     m33_phys: Optional[np.ndarray] = None
     f0_hz_m33: Optional[np.ndarray] = None
@@ -470,19 +492,21 @@ class VoiceMorphBridge:
                 wav, sr = synthesize_tract2vox_m33_24k_onnx(m33_norm, f0_hz, voiced, spk_emb, device=device)
         return np.asarray(wav, dtype=np.float32), sr
 
-    def _synthesize_m33_physical(self, m33_phys: np.ndarray, f0_hz: np.ndarray, audio_gain: str) -> Tuple[bytes, int]:
+    def _synthesize_m33_physical(self, m33_phys: np.ndarray, f0_hz: np.ndarray, audio_gain: str) -> _RenderedAudio:
         dense_mgr = getattr(self.native_engine, "_dense", None)
         rendered = synthesize_vtl_m33_physical(m33_phys, f0_hz, dense_manager=dense_mgr)
         if rendered is not None:
             wav_48k, rate = rendered
             prepared = wav_48k if audio_gain == "original" else _normalize_playback(wav_48k)
-            return pcm_float_to_wav_bytes(apply_synthesis_gain(prepared, audio_gain), rate), rate
+            audio = pcm_float_to_wav_bytes(apply_synthesis_gain(prepared, audio_gain), rate)
+            return _RenderedAudio(audio, rate, ("m33",))
         m27_fb = self._m33_phys_to_legacy_m27_phys(m33_phys, f0_hz)
-        return self.native_engine._synthesize_vtl_from_m27(m27_fb, audio_gain=audio_gain), 48_000
+        audio = self.native_engine._synthesize_vtl_from_m27(m27_fb, audio_gain=audio_gain)
+        return _RenderedAudio(audio, 48_000, ("m27_fallback",))
 
     def _synthesize_baseline_cached(
         self, clip: AnalyzedClip, synth: str, device: str, audio_gain: str
-    ) -> Tuple[bytes, int]:
+    ) -> _RenderedAudio:
         eff_dev = device if synth == "neural" else "cpu"
         key = (synth, eff_dev, str(audio_gain))
         with self.lock:
@@ -498,15 +522,15 @@ class VoiceMorphBridge:
             else:
                 wav, rate = self._synthesize_neural_onnx(clip.m27_norm, clip.spk_emb, device)
             wav_bytes = pcm_float_to_wav_bytes(self._prepare_neural_gain(wav, audio_gain), rate)
+            rendered = _RenderedAudio(wav_bytes, rate)
+        elif is_m33:
+            rendered = self._synthesize_m33_physical(clip.m33_phys, clip.f0_hz_m33, audio_gain)
         else:
-            if is_m33:
-                wav_bytes, rate = self._synthesize_m33_physical(clip.m33_phys, clip.f0_hz_m33, audio_gain)
-            else:
-                wav_bytes = self.native_engine._synthesize_vtl_from_m27(clip.m27_phys, audio_gain=audio_gain)
-                rate = 48_000
+            wav_bytes = self.native_engine._synthesize_vtl_from_m27(clip.m27_phys, audio_gain=audio_gain)
+            rendered = _RenderedAudio(wav_bytes, 48_000, ("m27",))
         with self.lock:
-            clip.baseline_cache[key] = (wav_bytes, rate)
-        return wav_bytes, rate
+            clip.baseline_cache[key] = rendered
+        return rendered
 
     def _validate_custom_preset_fields(self, data: Dict[str, Any], *, require_label: bool, require_source: bool) -> Dict[str, Any]:
         out: Dict[str, Any] = {}
@@ -623,14 +647,12 @@ class VoiceMorphBridge:
             if synth not in ("neural", "physical"):
                 raise ValueError("合成音源无效")
             gain = data.get("audio_gain", "peak")
-            wav_bytes, rate = self._synthesize_baseline_cached(clip, synth, device, gain)
-            is_m33 = clip.m33_norm is not None
-            labels = SYNTHESIZERS_M33 if is_m33 else SYNTHESIZERS
+            baseline = self._synthesize_baseline_cached(clip, synth, device, gain)
+            labels = SYNTHESIZERS_M33 if clip.m33_norm is not None else SYNTHESIZERS
             return {
                 "ok": True,
-                "baseline_audio_base64": b64encode(wav_bytes).decode("ascii"),
-                "baseline_rate_hz": rate,
-                "label": labels[synth],
+                **baseline.baseline_fields(),
+                "label": _physical_label(baseline.physical_renderers) if synth == "physical" else labels[synth],
                 "device_effective": device if synth == "neural" else "cpu",
             }
         if action == "extract_preset":
@@ -880,10 +902,12 @@ class VoiceMorphBridge:
             eff_device = device
         else:
             if dip_active:
-                bytes_a, rate_a = self._synthesize_m33_physical(result["m33_phys"], result["f0_hz"], "original")
-                bytes_b, _ = self._synthesize_m33_physical(dip["m33_secondary_phys"], dip["f0_secondary_hz"], "original")
-                wav_a, _ = sf.read(BytesIO(bytes_a), dtype="float32")
-                wav_b, _ = sf.read(BytesIO(bytes_b), dtype="float32")
+                primary = self._synthesize_m33_physical(result["m33_phys"], result["f0_hz"], "original")
+                secondary = self._synthesize_m33_physical(dip["m33_secondary_phys"], dip["f0_secondary_hz"], "original")
+                renderers = primary.physical_renderers + secondary.physical_renderers
+                rate_a = primary.rate
+                wav_a, _ = sf.read(BytesIO(primary.wav), dtype="float32")
+                wav_b, _ = sf.read(BytesIO(secondary.wav), dtype="float32")
                 mixed = mix_diplophonia_audio(
                     wav_a, wav_b, dip["mix_curve_50hz"], dip["f_b_50hz"], int(rate_a),
                     ratio_b_max=dip["ratio_b_max"], am_depth_max=dip["am_depth_max"],
@@ -891,19 +915,19 @@ class VoiceMorphBridge:
                 wav_bytes = pcm_float_to_wav_bytes(apply_synthesis_gain(mixed, gain), int(rate_a))
                 rate = int(rate_a)
             else:
-                wav_bytes, rate = self._synthesize_m33_physical(result["m33_phys"], result["f0_hz"], gain)
+                rendered = self._synthesize_m33_physical(result["m33_phys"], result["f0_hz"], gain)
+                wav_bytes, rate, renderers = rendered.wav, rendered.rate, rendered.physical_renderers
+            extra["physical_renderers"] = list(renderers)
             eff_device = "cpu"
 
         if bool(data.get("include_baseline")):
-            base_bytes, base_rate = self._synthesize_baseline_cached(clip, synth, device, gain)
-            extra["baseline_audio_base64"] = b64encode(base_bytes).decode("ascii")
-            extra["baseline_rate_hz"] = base_rate
+            extra.update(self._synthesize_baseline_cached(clip, synth, device, gain).baseline_fields())
         synth_ms = round((time.perf_counter() - t_synth) * 1000.0, 1)
         return {
             "ok": True,
             "audio_base64": b64encode(wav_bytes).decode("ascii"),
             "rate_hz": rate,
-            "label": SYNTHESIZERS_M33[synth],
+            "label": _physical_label(renderers) if synth == "physical" else SYNTHESIZERS_M33[synth],
             "device_effective": eff_device,
             "synth_ms": synth_ms,
             **extra,
@@ -1080,11 +1104,10 @@ class VoiceMorphBridge:
             else:
                 wav_bytes = self.native_engine._synthesize_vtl_from_m27(result["m27_phys"], audio_gain=gain)
                 rate = 48_000
+            extra["physical_renderers"] = ["m27", "m27"] if dip_active else ["m27"]
             eff_device = "cpu"
         if bool(data.get("include_baseline")):
-            base_bytes, base_rate = self._synthesize_baseline_cached(clip, synth, device, gain)
-            extra["baseline_audio_base64"] = b64encode(base_bytes).decode("ascii")
-            extra["baseline_rate_hz"] = base_rate
+            extra.update(self._synthesize_baseline_cached(clip, synth, device, gain).baseline_fields())
         synth_ms = round((time.perf_counter() - t_synth) * 1000.0, 1)
         return {
             "ok": True, "audio_base64": b64encode(wav_bytes).decode("ascii"),
