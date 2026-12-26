@@ -409,15 +409,17 @@ def _make_pose_cache_key(
     tongue_shape: Optional[Sequence[float]],
     lip_shape: Optional[Sequence[float]],
 ) -> Tuple[Any, ...]:
-    ts = None if tongue_shape is None else tuple(round(float(v), 6) for v in tongue_shape)
-    ls = None if lip_shape is None else tuple(round(float(v), 6) for v in lip_shape)
+    # Rounding can merge distinct geometries. For example, the sampled
+    # lip cross-section can change between width ratios 0.55 and 0.550004.
+    ts = None if tongue_shape is None else tuple(map(float, tongue_shape))
+    ls = None if lip_shape is None else tuple(map(float, lip_shape))
     return (
         speaker,
         section_count,
         bool(manual_root),
-        tuple(round(float(x), 6) for x in tract19),
-        round(float(lip_width), 5),
-        round(float(larynx_height), 5),
+        tuple(map(float, tract19)),
+        float(lip_width),
+        float(larynx_height),
         ts,
         ls,
     )
@@ -529,7 +531,7 @@ class DenseEngineManager:
         self._locks: Dict[str, threading.RLock] = {}
         self._worker_pools: Dict[str, List[Tuple[Engine, threading.RLock]]] = {}
         self._live_sessions: Dict[str, Dict[str, Any]] = {}
-        self._resonance_caches: Dict[str, OrderedDict[Tuple[str, int, bool, Tuple[float, ...]], Tuple[float, float, float]]] = {}
+        self._resonance_caches: Dict[str, OrderedDict[Tuple[Any, ...], Tuple[float, float, float]]] = {}
         self._meta_cache: Dict[str, Dict[str, Any]] = {}
         self._pool_lock = threading.Lock()
         atexit.register(self.close_all)
@@ -2586,17 +2588,8 @@ class DenseEngineManager:
                     tube = eng._current_tube()
                     f1, f2, f3 = 0.0, 0.0, 0.0
                     if with_resonances:
-                        ts_key = None if ts is None else tuple(round(float(v), 4) for v in ts)
-                        ls_key = None if ls is None else tuple(round(float(v), 4) for v in ls)
-                        cache_key = (
-                            speaker,
-                            int(eng.section_count),
-                            mr,
-                            tuple(round(float(x), 4) for x in vec19),
-                            round(lw, 4),
-                            round(lh, 4),
-                            ts_key,
-                            ls_key,
+                        cache_key = _make_pose_cache_key(
+                            speaker, int(eng.section_count), mr, vec19, lw, lh, ts, ls,
                         )
                         cached_res = res_cache.get(cache_key)
                         if cached_res is not None:
