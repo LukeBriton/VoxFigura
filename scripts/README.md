@@ -37,6 +37,7 @@ Automation toolchain for frontend builds, trilingual i18n & publish-guard checks
 | File | Purpose |
 | --- | --- |
 | `inputs.lock.json` | Cryptographic lockfile pinning byte sizes & SHA-256 hashes of every bundled wheel, CPython/Node binary, 7zr, FFmpeg, VTL DLL, and all 9 M33 ONNX models + sidecars |
+| `test_model_checkout.py` | Run `python -B scripts/portable/test_model_checkout.py` in a Git checkout to compare indexed JSON assets against the portable lock under three line-ending settings. Existing files may retain their old line endings after an attributes change. Use a fresh checkout for packaging in that case. |
 | `build.py` | Assembles clean staging tree from allowlists, runs `encode_references.py` (192 kbps CBR MP3 with repaired tail & sample-exact verification), builds `src-tauri` release binary, and constructs the self-extracting EXE |
 | `verify.py` | Automated end-to-end EXE verification suite: checks SHA-256, extracts to a temporary path with Chinese characters & spaces, boots Node + Python CPU engine in isolation, and verifies local inference & clean exit |
 

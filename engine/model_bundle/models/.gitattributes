@@ -1,0 +1,5 @@
+# The Windows portable lock pins the checkout bytes of these JSON assets.
+# Keep LF in Git and materialize the expected CRLF regardless of core.autocrlf.
+IPA2Tract-Lite/ref_dynamic_m33_bank.json text eol=crlf
+Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json text eol=crlf
+Vox2Align-Lite/vox2align_m33_vocab.json text eol=crlf
