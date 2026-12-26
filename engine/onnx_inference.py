@@ -469,7 +469,7 @@ def denoise_channel_dpdfnet(channel: np.ndarray, rate: int) -> np.ndarray:
     """Denoise one audio channel via hot-pluggable `DPDFNet` ONNX."""
     sess, _ = LOCAL_MODEL_MANAGER.require_session("DPDFNet", device="cpu")
     neural_mod = _get_ptb_neural_module()
-    return neural_mod.dpdfnet(channel, rate, sess)
+    return neural_mod.dpdfnet(channel, rate, sess, tail_mode="complete")
 
 
 # ---------------------------------------------------------------------------

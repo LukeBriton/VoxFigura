@@ -69,10 +69,19 @@ function fft960() {
   };
 }
 
-export async function denoiseChannel48k(samples: Float32Array, checkpoint: () => void): Promise<Float32Array> {
+/** Keep reference padding for existing callers. Use complete for an entire file. */
+export async function denoiseChannel48k(
+  samples: Float32Array,
+  checkpoint: () => void,
+  tailMode: 'legacy' | 'complete' = 'legacy',
+): Promise<Float32Array> {
+  if (tailMode !== 'legacy' && tailMode !== 'complete') throw new RangeError('DPDFNet tailMode must be legacy or complete');
   if (!samples.length || !samples.every(Number.isFinite)) throw new Error('DPDFNet 需要非空、有限单声道波形');
   const [session, initialization] = await Promise.all([browserSession(MODEL), initialState()]);
-  const frames = 1 + Math.floor((samples.length + WINDOW) / HOP);
+  // Centered overlap-add yields (frames - 1) hops before lookahead removal.
+  const frames = tailMode === 'complete'
+    ? 1 + Math.ceil(samples.length / HOP) + LATENCY_SAMPLES / HOP
+    : 1 + Math.floor((samples.length + WINDOW) / HOP);
   const size = (frames - 1) * HOP + WINDOW;
   const output = new Float64Array(size);
   const normalization = new Float64Array(size);
@@ -90,7 +99,7 @@ export async function denoiseChannel48k(samples: Float32Array, checkpoint: () =>
       const start = frame * HOP;
       im.fill(0);
       for (let i = 0; i < WINDOW; i++) {
-        // Model input has reflect padding before the waveform and two zero hops after it.
+        // Reflect at the start of the zero-extended waveform.
         const index = Math.abs(start + i - HOP);
         const sample = samples[index] ?? 0;
         const pcm16 = Math.round(Math.min(1, Math.max(-1, sample)) * (sample < 0 ? 32768 : 32767));
@@ -125,9 +134,8 @@ export async function denoiseChannel48k(samples: Float32Array, checkpoint: () =>
     }
   } finally { state.dispose(); }
 
-  // Drop the STFT's center padding and the model's four-hop lookahead, and
-  // recover the exact input length using the trailing zeros in the reference.
-  const cleanLength = Math.min(samples.length, size - 2 * HOP - LATENCY_SAMPLES);
+  // Only legacy mode can leave an unwritten zero suffix.
+  const cleanLength = Math.min(samples.length, Math.max(0, size - 2 * HOP - LATENCY_SAMPLES));
   const clean = new Float32Array(samples.length);
   for (let i = 0; i < cleanLength; i++) {
     const at = HOP + LATENCY_SAMPLES + i;

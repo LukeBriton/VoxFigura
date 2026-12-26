@@ -46,7 +46,7 @@ async function extractSpeaker(samples: Float32Array): Promise<Float32Array> {
 
 async function denoise48k(channels: Float32Array[], normalize: boolean, checkpoint: () => void): Promise<Float32Array[]> {
   const clean = [];
-  for (const channel of channels) clean.push(await denoiseChannel48k(channel, checkpoint));
+  for (const channel of channels) clean.push(await denoiseChannel48k(channel, checkpoint, 'complete'));
   if (!normalize) return clean;
   const peak = clean.reduce((current, channel) => channel.reduce((max, sample) => Math.max(max, Math.abs(sample)), current), 0);
   if (peak >= 1e-5) for (const channel of clean) {

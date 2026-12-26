@@ -55,8 +55,10 @@ def swift_pitch(audio, rate, session, low=46.875, high=2093.75, *, check=lambda:
     return NeuralPitch(np.arange(count) * .016, values, confidence)
 
 
-def dpdfnet(audio, rate, session, *, check=lambda: None, progress=lambda value: None):
-    """Offline full-file inference, preserving state and input sample count."""
+def dpdfnet(audio, rate, session, *, check=lambda: None, progress=lambda value: None, tail_mode='legacy'):
+    """Denoise one channel. Keep the reference tail by default, or flush a complete file."""
+    if not isinstance(tail_mode, str) or tail_mode not in ('legacy', 'complete'):
+        raise ValueError('DPDFNet tail_mode must be legacy or complete')
     x = np.asarray(audio, dtype=np.float32)
     if x.ndim != 1 or not len(x) or not np.isfinite(x).all():
         raise ValueError('DPDFNet 需要非空、有限单声道波形')
@@ -70,7 +72,11 @@ def dpdfnet(audio, rate, session, *, check=lambda: None, progress=lambda value: 
     window_size, hop = 960, 480
     i = np.arange(window_size)
     window = np.sin(.5 * np.pi * np.sin(np.pi * (i + .5) / window_size) ** 2).astype(np.float32)
-    padded = np.pad(signal, (0, window_size))
+    # After centering, F frames cover (F - 1) hops. Feed the four delayed
+    # hops plus the final partial hop before discarding model lookahead.
+    latency = 2 * window_size
+    right_pad = window_size if tail_mode == 'legacy' else latency + (-len(signal)) % hop
+    padded = np.pad(signal, (0, right_pad))
     padded = np.pad(padded, (hop, hop), mode='reflect')
     count = 1 + (len(padded) - window_size) // hop
     output = np.zeros((count-1)*hop+window_size, np.float64)
@@ -91,10 +97,12 @@ def dpdfnet(audio, rate, session, *, check=lambda: None, progress=lambda value: 
         normalization[start:start+window_size] += window ** 2
     valid = normalization > np.finfo(np.float32).tiny
     output[valid] /= normalization[valid]
-    # librosa center=True synthesis trims half a window at each end, then
-    # upstream discards two complete windows to compensate model lookahead.
     output = output[hop:-hop]
-    output = np.concatenate([output[window_size*2:], np.zeros(window_size*2)])
+    if tail_mode == 'complete':
+        # Trim on the model clock so extra samples cannot affect resampling.
+        output = output[latency:latency + len(signal)]
+    else:
+        output = np.concatenate([output[latency:], np.zeros(latency)])
     y = resample(output.astype(np.float32), 48000, rate)
     y = np.pad(y[:len(x)], (0, max(0, len(x)-len(y))))
     if not np.isfinite(y).all():

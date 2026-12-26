@@ -135,6 +135,10 @@
   - `POST /models/voice-transfer`：执行双人声道/声门/基频/音色多器官迁移渲染（`speaker`、`tract_all`、`glottis`、`f0_pr`）。
 - **降噪与基频提取（ONNX CPU）**：
   - `POST /models/dpdfnet?audio_gain=peak|original`（请求体为原始 WAV 字节）：调用 `DPDFNet` 对 48 kHz 音频按声道降噪，返回 `audio/wav`。
+    - 桌面与静态网页的整文件处理采用 `complete`。在 48 kHz 模型时钟上，窗宽 960 点、跳长 480 点。对 N 个非空输入样点，逐声道运行 `ceil(N/480) + 5` 帧，含末尾不足一跳的部分和四跳前瞻。居中合成并补偿前瞻后截取 N 点。仅在文件结束时补齐，不适用于逐块重启。
+    - 工作台 `denoiseFile` 先将文件解码至 48 kHz，输出保持该缓冲的样点数和声道数。直接向桌面接口提交其他采样率的 WAV 时，后端在截取后恢复请求的采样率和每声道样点数。
+    - 旧参考方式会在模型时钟上将结尾 `min(N, 960 + N % 480)` 点留为零，少于 1440 点时整段为零。复现旧结果可直接调用 Python `phonetic_core.acoustic.neural.dpdfnet(audio, rate, session, tail_mode='legacy')` 或 TypeScript `denoiseChannel48k(samples, checkpoint, 'legacy')`。这两个低层函数省略模式时仍选 `legacy`，传 `'complete'` 则与文件处理一致。HTTP 和 Worker 消息没有新增参数。
+    - 补齐只保证覆盖输入时间范围，模型仍可能抑制末尾声音。`peak` 在全部声道的峰值达到 0.00001 时统一缩放至 0.8。新增的尾部峰值可能改变整段电平，极短片段或孤立脉冲的微弱残余也可能被放大。需要比较未缩放结果时使用 `audio_gain=original`。
   - `POST /models/swift-f0`（请求体 JSON `{ pcm16le: string }`，20 ms–120 s 的 16 kHz 单声道 PCM）：调用 `SwiftF0` ONNX 提取 50 Hz（`step_ms: 20`，原生范围 `46.875..2093.75 Hz`）基频轨迹，返回 `{ model: "SwiftF0", step_ms: 20, duration, hz }`。
 - **IPA / VoQS 正式参考库、逐帧校正与全库打包导出**：
   - `GET /models/ipa-references/index`：返回全部已索引 IPA/VoQS 实录与时间原点元数据。
