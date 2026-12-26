@@ -169,7 +169,7 @@ export function displayLips(state,{surface=true,sectionPreview=false}={}){
     const upperLipMesh=meshes.find(m=>m.name==='upper_lip'),lowerLipMesh=meshes.find(m=>m.name==='lower_lip');
     if(!sectionPreview){
       const clippedByTeeth=subtractTeeth(tongue.mesh,solids);
-      meshes[meshes.findIndex(m=>m.name==='tongue')]=constrainTongueByLips(clippedByTeeth,upperLipMesh,lowerLipMesh);
+      meshes[meshes.findIndex(m=>m.name==='tongue')]=constrainTongueByLips(clippedByTeeth,upperLipMesh,lowerLipMesh,solids);
     }
   }
   // Also clip 2D sagittal tongue contours against closed/narrow lip aperture

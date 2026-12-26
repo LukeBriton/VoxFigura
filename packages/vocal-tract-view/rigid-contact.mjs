@@ -46,21 +46,29 @@ export function splitPolygon(poly,plane,epsilon=EPS){
   }
   return {inside,outside};
 }
-function subtract(poly,solid){
-  if(!overlaps(box(poly),solid.box)||solid.planes.some(p=>poly.every(v=>dot(p.n,v)-p.d>=-EPS)))return [poly];
+function outside(v,i,{n,d}){
+  return n[0]*v[i]+n[1]*v[i+1]+n[2]*v[i+2]-d>=-EPS;
+}
+const separated=(poly,solid)=>solid.planes.some(p=>poly.every(v=>outside(v,0,p)));
+function subtract(poly,solid,recut){
   const parts=[];let pending=poly;
   for(const plane of solid.planes){
     const {inside,outside}=splitPolygon(pending,plane);
     if(outside.length>=3)parts.push(outside);
     pending=inside;if(pending.length<3)break;
   }
+  // An exterior face can straddle several support planes without entering the
+  // tooth. Keep its original indices on a second pass instead of fragmenting it.
+  if(recut&&(pending.length<3||separated(pending,solid)))return [poly];
   return parts;
 }
-export function subtractTeeth(mesh,solids,protectedVertices=0){
+// On a second pass, moved marks the vertices changed since the first cut.
+export function subtractTeeth(mesh,solids,protectedVertices=0,moved=null){
   const vertices=[...mesh.vertices],triangles=[];
   for(let i=0;i<mesh.triangles.length;i+=3){
     const a=mesh.triangles[i],b=mesh.triangles[i+1],c=mesh.triangles[i+2];
     if(a<protectedVertices&&b<protectedVertices&&c<protectedVertices){triangles.push(a,b,c);continue;}
+    if(moved&&!moved[a]&&!moved[b]&&!moved[c]){triangles.push(a,b,c);continue;}
     const v=mesh.vertices,ax=a*3,bx=b*3,cx=c*3;
     const xmin=Math.min(v[ax],v[bx],v[cx]),xmax=Math.max(v[ax],v[bx],v[cx]),
       ymin=Math.min(v[ax+1],v[bx+1],v[cx+1]),ymax=Math.max(v[ax+1],v[bx+1],v[cx+1]),
@@ -69,8 +77,15 @@ export function subtractTeeth(mesh,solids,protectedVertices=0){
     // Every clipped fragment remains inside this original triangle's bounds.
     for(const solid of solids){const q=solid.box;
       if(xmax<q[0][0]-EPS||xmin>q[0][1]+EPS||ymax<q[1][0]-EPS||ymin>q[1][1]+EPS||zmax<q[2][0]-EPS||zmin>q[2][1]+EPS)continue;
-      if(parts===null){original=[v.slice(ax,ax+3),v.slice(bx,bx+3),v.slice(cx,cx+3)];parts=[original];}
-      parts=parts.flatMap(p=>subtract(p,solid));if(!parts.length)break;
+      if(parts===null){
+        // Reject faces on the outside of a support plane before allocating fragments.
+        if(solid.planes.some(p=>outside(v,ax,p)&&outside(v,bx,p)&&outside(v,cx,p)))continue;
+        original=[v.slice(ax,ax+3),v.slice(bx,bx+3),v.slice(cx,cx+3)];
+        parts=subtract(original,solid,moved!==null);
+      }else{
+        parts=parts.flatMap(p=>separated(p,solid)||!overlaps(box(p),q)?[p]:subtract(p,solid,moved!==null));
+      }
+      if(!parts.length)break;
     }
     if(parts===null||(parts.length===1&&parts[0]===original)){triangles.push(a,b,c);continue;}
     for(const poly of parts)for(let j=1;j<poly.length-1;j++){
@@ -83,7 +98,7 @@ export function subtractTeeth(mesh,solids,protectedVertices=0){
 }
 
 // Clip protruding tongue triangles/vertices against inner lip walls and closed lip seam.
-export function constrainTongueByLips(mesh,upperLip,lowerLip){
+export function constrainTongueByLips(mesh,upperLip,lowerLip,solids=null){
   if(!mesh||!upperLip||!lowerLip)return mesh;
   const uMid=Math.floor(upperLip.ribs/2),lMid=Math.floor(lowerLip.ribs/2);
   const upPt=j=>upperLip.vertices.slice((uMid*upperLip.points+j)*3,(uMid*upperLip.points+j)*3+3);
@@ -96,6 +111,7 @@ export function constrainTongueByLips(mesh,upperLip,lowerLip){
   const openT=smoothUnit((gap-.04)/.12);
   const maxX=(innerX-.02)+(seamX-innerX)*openT;
   const vertices=[...mesh.vertices];
+  let moved=null;
   for(let i=0;i<vertices.length;i+=3){
     const x=vertices[i],y=vertices[i+1];
     if(x<=innerX-.15)continue;
@@ -114,6 +130,12 @@ export function constrainTongueByLips(mesh,upperLip,lowerLip){
       cx=retreatX+(cx-retreatX)*apertureOpen;
     }
     vertices[i]=cx;
+    if(solids?.length&&(cx!==x||vertices[i+1]!==y)){
+      moved??=new Uint8Array(vertices.length/3);
+      moved[i/3]=1;
+    }
   }
-  return {...mesh,vertices};
+  // Lip motion can push even the interior of a previously clipped face into a tooth.
+  const adjusted={...mesh,vertices};
+  return moved?subtractTeeth(adjusted,solids,0,moved):adjusted;
 }
