@@ -180,12 +180,13 @@ export async function resynthesizeBrowserPhysicalWav(input: BrowserResynthesisIn
       speaker: 'JD2',
       step_hz: 50,
       tract_frames: buildTract19Frames(rows, m33Rows),
-      f0_hz: rows.map((r) => clamp(r[17], 40, 600)),
-      pressure_pa: rows.map((r) => clamp(r[18], 0, 1600)),
+      // Let the VTL bridge validate the original controls against the speaker's limits.
+      f0_hz: rows.map((r) => r[17]),
+      pressure_pa: rows.map((r) => r[18]),
       glottis_frames: rows.map((r) => r.slice(19, 27)),
       sample_count: n50 * 960,
       audio_gain: audioGain,
-      synth_mode: 'vtl',
+      synth_mode: 'physical',
     },
     { signal, timeoutMs: 180_000 },
   );

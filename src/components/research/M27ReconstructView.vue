@@ -2126,6 +2126,9 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
         status.value = readyLabels.length
           ? t('research.m27.stReconReady', { ready: readyLabels.join(' / '), vtln: vtlnSuffix })
           : t('research.m27.stReconTrajOnly', { vtln: vtlnSuffix });
+        if (renderMode === 'physical' && physicalRes.status === 'rejected') {
+          status.value += ' · ' + safeReason(physicalRes.reason);
+        }
         rememberSource(true);
         return;
       }
