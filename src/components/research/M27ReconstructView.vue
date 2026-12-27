@@ -115,6 +115,7 @@ import {
   MODAL_STATIC_GLOTTIS_STATE,
   cleanTextGridWordLabels,
   clearM27Outputs,
+  m27Reconstruction,
   m27Session,
   neutralJd2Anim,
   replaceM27Url,
@@ -193,8 +194,7 @@ const normalizingSource = ref(false);
 const aligning = ref(false);
 const transcribing = ref(false);
 const savingVoice = ref(false);
-const working = ref(false);
-const workingAction = ref<'reconstruct' | 'resynthesize' | 'arranger' | null>(null);
+const { working, workingAction } = m27Reconstruction;
 const acquiringMic = ref(false);
 const recording = ref(false);
 const micMonitor = useReconstructionMicMonitor();
@@ -900,7 +900,6 @@ const liveParamLanes = computed<ParamLaneSpec[]>(() =>
 let alignmentRun = 0;
 let speakerGeneration = 0;
 let sourceGeneration = 0;
-let requestGeneration = 0;
 let captureGeneration = 0;
 let cutGeneration = 0;
 let auditionGeneration = 0;
@@ -965,9 +964,7 @@ function stopPlayback() {
 
 function clearOutputsLocal() {
   browserAnalysisRequest?.abort();
-  requestGeneration++;
-  working.value = false;
-  workingAction.value = null;
+  m27Reconstruction.invalidate();
   stopPlayback();
   clearM27Outputs();
 }
@@ -998,6 +995,7 @@ function discardCapture() {
 }
 
 function resetSource(name: string) {
+  browserAnalysisRequest?.abort();
   discardCapture();
   stopPlayback();
   switchingVersionSeek = null;
@@ -1210,9 +1208,7 @@ function saveEditedAlignment(rawGrid: TextGridDocument) {
 function setSpeaker(file: File | null, choice = file ? uploadedVoice : inputVoice) {
   speakerGeneration++;
   cleaningSpeaker.value = false;
-  requestGeneration++;
-  working.value = false;
-  workingAction.value = null;
+  m27Reconstruction.invalidate();
   if (version.value === 'neural') {
     stopPlayback();
     version.value = 'source';
@@ -1284,7 +1280,7 @@ function applyCutMedia(
 ) {
   stopPlayback();
   sourceGeneration++;
-  requestGeneration++;
+  m27Reconstruction.invalidate();
   alignmentRun++;
   sourceFile.value = media.source;
   originalSource.value = media.original;
@@ -1388,9 +1384,7 @@ function applySpeakerAudio(file: File) {
   speakerFile.value = file;
   replaceM27Url('neural');
   outputs.value = { ...outputs.value, neural: null };
-  requestGeneration++;
-  working.value = false;
-  workingAction.value = null;
+  m27Reconstruction.invalidate();
 }
 
 async function processSpeaker() {
@@ -2008,8 +2002,11 @@ async function alignTranscript() {
 }
 
 async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct' | 'resynthesize' | 'arranger' = action) {
+  const sourceToken = sourceGeneration;
   await waitForSourceNormalization();
   if (
+    unmounted ||
+    sourceToken !== sourceGeneration ||
     working.value ||
     aligning.value ||
     transcribing.value ||
@@ -2030,7 +2027,6 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
     replaceM27Url(renderMode);
   }
 
-  const token = ++requestGeneration;
   const purePhone = isPurePhoneLang(alignmentLang.value);
   const text = purePhone ? '' : alignmentText.value.trim();
   const guide = !purePhone && !!text && !fixedTextGrid.value;
@@ -2039,8 +2035,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
   const speakerProfile: 'default-male' | 'default-female' | 'jingjing-lecture' | undefined =
     isBuiltinVoiceChoice(speakerChoice.value) ? speakerChoice.value : undefined;
 
-  working.value = true;
-  workingAction.value = trigger;
+  const request = m27Reconstruction.begin(trigger);
   status.value = action === 'reconstruct' ? t('research.m27.stReconstructing') : t('research.m27.stResynthesizing');
 
   try {
@@ -2057,7 +2052,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
               : undefined,
           anatomyVtlnMode.value,
         );
-        if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
+        if (!request.isCurrent()) return;
         rows.value = Array.from({ length: analysis.frames }, (_, index) =>
           [...analysis.values.subarray(index * 27, (index + 1) * 27)]);
         m33Rows.value = Array.from({ length: analysis.frames }, (_, index) =>
@@ -2082,7 +2077,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
           import('./browser-m27-resynthesis'),
           import('./browser-m27-geometry'),
         ]);
-        if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
+        if (!request.isCurrent()) return;
         const synthInput = {
           rows: rows.value,
           m33Rows: m33Rows.value,
@@ -2099,7 +2094,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
           resynthesizeBrowserNeuralWav(synthInput),
           resynthesizeBrowserPhysicalWav(synthInput),
         ]);
-        if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
+        if (!request.isCurrent()) return;
         if (animRes.status === 'fulfilled') {
           anim.value = animRes.value;
         }
@@ -2137,7 +2132,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
         import('./browser-m27-resynthesis'),
         import('./browser-m27-geometry'),
       ]);
-      if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
+      if (!request.isCurrent()) return;
       const synthInput = {
         rows: rows.value,
         m33Rows: m33Rows.value,
@@ -2158,7 +2153,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
           : resynthesizeBrowserPhysicalWav(synthInput),
         animPromise,
       ]);
-      if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
+      if (!request.isCurrent()) return;
       if (hydratedAnim && !anim.value) anim.value = hydratedAnim;
       outputs.value = {
         ...outputs.value,
@@ -2182,7 +2177,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
             : undefined,
       action === 'reconstruct' ? blobToBase64(sourceFile.value) : undefined,
     ]);
-    if (token !== requestGeneration) return;
+    if (!request.isCurrent()) return;
 
     const synthMode = renderMode === 'neural' ? ('both' as const) : ('vtl' as const);
     const matchSpeakerF0 = renderMode === 'neural' && speakerChoice.value !== inputVoice;
@@ -2221,6 +2216,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
             : {}),
         });
 
+    if (!request.isCurrent()) return;
     // If Vox2Align-Lite v2 is currently unloaded in Settings, fall back gracefully to alignment_mode='none'
     // so tract reconstruction and neural/physical resynthesis still complete cleanly.
     if (
@@ -2240,7 +2236,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
       });
     }
 
-    if (token !== requestGeneration) return;
+    if (!request.isCurrent()) return;
     if (!result.ok) throw new Error(result.error.hint);
     const data = result.value;
 
@@ -2316,12 +2312,9 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
       vtlnSuffix;
     rememberSource(true);
   } catch (e) {
-    if (token === requestGeneration) status.value = safeReason(e);
+    if (request.isCurrent()) status.value = safeReason(e);
   } finally {
-    if (token === requestGeneration) {
-      working.value = false;
-      workingAction.value = null;
-    }
+    request.finish();
   }
 }
 
@@ -3463,9 +3456,10 @@ function tractParameters(row: number[], lm: number[] | undefined) {
 }
 
 async function sendAudio(target: AudioDestination) {
+  const sourceToken = sourceGeneration;
   await waitForSourceNormalization();
+  if (unmounted || sourceToken !== sourceGeneration) return;
   if (target === 'arranger' && !hasResult.value) {
-    const sourceToken = sourceGeneration;
     if (!sourceFile.value || working.value) return;
     await run('reconstruct', 'arranger');
     if (unmounted || sourceToken !== sourceGeneration) return;
@@ -3909,6 +3903,8 @@ watch(liveMonitorPlotWrap, (el, prev) => {
 
 onBeforeUnmount(() => {
   unmounted = true;
+  if (working.value) status.value = '';
+  m27Reconstruction.invalidate();
   browserAnalysisRequest?.abort();
   statusProbeAbort?.abort();
   statusProbeAbort = null;

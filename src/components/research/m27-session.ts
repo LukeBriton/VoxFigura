@@ -1,4 +1,4 @@
-import { ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import type { TextGridDocument } from '@vocalcut/core';
 import type { AnatomyVtlnMode, M27AlignmentLanguage, M27TrajectoryAnim } from '@vocalcut/model-adapters';
 import type { IpaReference } from '@/data/ipa-reference-library';
@@ -110,6 +110,29 @@ export const m27Session = {
   }),
 };
 
+type ReconstructionAction = 'reconstruct' | 'resynthesize' | 'arranger';
+const activeReconstruction = shallowRef<{ action: ReconstructionAction } | null>(null);
+
+// History can restore the same Blob. A run owns the session only until reset or replacement.
+export const m27Reconstruction = {
+  working: computed(() => activeReconstruction.value !== null),
+  workingAction: computed(() => activeReconstruction.value?.action ?? null),
+  invalidate() {
+    activeReconstruction.value = null;
+  },
+  begin(action: ReconstructionAction) {
+    const source = m27Session.sourceFile.value;
+    const run = { action };
+    activeReconstruction.value = run;
+    return {
+      isCurrent: () => activeReconstruction.value === run && m27Session.sourceFile.value === source,
+      finish: () => {
+        if (activeReconstruction.value === run) activeReconstruction.value = null;
+      },
+    };
+  },
+};
+
 /** VTL contour for the factory JD2 [ə], with glottal driving set to zero. */
 export const neutralJd2Anim: M27TrajectoryAnim = jd2Rest.animation;
 
@@ -202,6 +225,7 @@ export function clearM27Outputs(): void {
 }
 
 export function resetM27SessionSource(name: string): void {
+  m27Reconstruction.invalidate();
   clearM27Outputs();
   replaceM27Url('source');
   m27Session.sourceFile.value = null;
