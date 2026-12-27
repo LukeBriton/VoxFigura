@@ -29,6 +29,7 @@ import {
   exciseAudioBlobRange,
   exciseTextGridRange,
   extractIntervalTiers,
+  findAlignedPhoneTier,
   findPreferredPhoneTierIndex,
   isPhoneTierName,
   mergeIntervalWithNextInTier,
@@ -218,18 +219,13 @@ const selectedInterval = computed(() => {
 });
 
 watch(currentTiers, (tiers, prev) => {
+  // A new grid may already have a later tier selected if the first phone tier was empty.
+  const needsDefault = !prev?.length && activeTierIndex.value === 0;
   if (!tiers.length) {
     activeTierIndex.value = 0;
-  } else if (!prev?.length || activeTierIndex.value >= tiers.length) {
+  } else if (needsDefault || activeTierIndex.value >= tiers.length) {
     activeTierIndex.value = findPreferredPhoneTierIndex(tiers);
   }
-});
-
-const phoneIntervals = computed(() => {
-  const tiers = currentTiers.value;
-  if (!tiers.length) return [];
-  const phoneTier = tiers.find((t) => /phone|phoneme|segment|\bseg\b|ipa|音素|音标/i.test(t.name)) ?? tiers[0];
-  return phoneTier.intervals.filter((iv) => iv.xmax > iv.xmin);
 });
 
 const longSingleSyllableTip = computed(
@@ -909,17 +905,19 @@ async function runAutoAlign(): Promise<void> {
     alignAbort.signal.throwIfAborted();
     const parsed = parseTextGrid(alignment.textgrid);
     if (!parsed.ok) throw new Error(t('research.arp.errParseTg'));
-    currentGrid.value = cleanTextGridWordLabels(parsed.value);
-    activeTierIndex.value = findPreferredPhoneTierIndex(currentTiers.value);
+    const grid = cleanTextGridWordLabels(parsed.value);
+    const phones = findAlignedPhoneTier(extractIntervalTiers(grid));
+    if (!phones) throw new Error(t('research.m27.errNoValidPhones'));
+    currentGrid.value = grid;
+    activeTierIndex.value = phones.index;
     selectedIntervalIdx.value = null;
-    const phones = phoneIntervals.value.filter((iv) => iv.text && !/^(sil|sp|spn|<sil>)$/i.test(iv.text));
     const source = alignment.model === 'Vox2Tract-Lite' ? t('research.arp.jointModel') : alignment.model;
     setStatus(
       purePhone
-        ? t('research.arp.stAlignedPure', { source, count: phones.length })
+        ? t('research.arp.stAlignedPure', { source, count: phones.count })
         : text
-          ? t('research.arp.stAlignedText', { source, count: phones.length })
-          : t('research.arp.stAlignedAuto', { source, count: phones.length }),
+          ? t('research.arp.stAlignedText', { source, count: phones.count })
+          : t('research.arp.stAlignedAuto', { source, count: phones.count }),
     );
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') return;

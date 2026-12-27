@@ -5,6 +5,7 @@ import {
   toTranscriptionLang,
 } from '@/components/research/alignment-options';
 import {
+  findAlignedPhoneTier,
   findPreferredPhoneTierIndex,
   isPhoneTierName,
   type MixerAnnotationTierView,
@@ -80,20 +81,41 @@ describe('AudioRecordPrepModal & alignment fixes', () => {
     expect(closeFn).not.toHaveBeenCalled();
   });
 
-  it('prefers the phoneme tier by default and falls back safely to index 0', () => {
-    const tier = (index: number, name: string): MixerAnnotationTierView => ({
-      index,
-      name,
-      label: name,
-      intervals: [],
-    });
+  const tier = (index: number, name: string, labels: string[] = []): MixerAnnotationTierView => ({
+    index,
+    name,
+    label: name,
+    intervals: labels.map((text, i) => ({ xmin: i, xmax: i + 1, text })),
+  });
 
+  it('prefers the phoneme tier by default and falls back safely to index 0', () => {
     expect(findPreferredPhoneTierIndex([tier(0, 'syllables'), tier(1, 'phones'), tier(2, 'speech_mask')])).toBe(1);
     expect(findPreferredPhoneTierIndex([tier(0, '音素'), tier(1, 'words')])).toBe(0);
     expect(findPreferredPhoneTierIndex([tier(0, 'words')])).toBe(0);
     expect(findPreferredPhoneTierIndex([])).toBe(0);
     expect(isPhoneTierName('phones')).toBe(true);
     expect(isPhoneTierName('syllables')).toBe(false);
+  });
+
+  it('rejects automatic alignment without a positive-duration phone, even with a speech mask', () => {
+    const words = tier(0, 'syllables', ['妈']);
+    const mask = tier(2, 'speech_mask', ['speech']);
+    const pauses = tier(1, 'phones', ['', ' ', 'Sil', 'sp', 'SPN', '<sil>', 'pau']);
+    const point = tier(1, 'phones', ['m']);
+    point.intervals[0].xmax = 0;
+    expect(findAlignedPhoneTier([])).toBeNull();
+    expect(findAlignedPhoneTier([words, mask])).toBeNull();
+    expect(findAlignedPhoneTier([words, point, mask])).toBeNull();
+    expect(findAlignedPhoneTier([words, pauses, mask])).toBeNull();
+    const silent = [tier(0, 'syllables', ['']), tier(1, 'phones', ['']), tier(2, 'speech_mask', ['sil'])];
+    expect(findAlignedPhoneTier(silent)).toBeNull();
+  });
+
+  it('selects the first usable phone tier by visible index and counts only its speech labels', () => {
+    for (const name of ['phones', 'Phonemes', 'segments', 'seg', 'IPA', '音素', '音标']) {
+      const tiers = [tier(0, 'phones', ['']), tier(2, name, ['sp', 'ʔ', ' ']), tier(3, 'phones', ['m', 'a'])];
+      expect(findAlignedPhoneTier(tiers)).toEqual({ index: 1, count: 1 });
+    }
   });
 
   it('exposes language-agnostic pure IPA alignment option and maps ASR lang safely', () => {

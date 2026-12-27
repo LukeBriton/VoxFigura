@@ -1,7 +1,7 @@
 import type { TextGridDocument, TextGridInterval, TextGridTier } from '@vocalcut/core';
 import { audioBufferFile } from '@/data/workspace-transfer';
 import type { CurveAlignInterval, MorphKnot } from '@/vendor/m27-voice-morph/curve-editor.js';
-import { exciseAudioBufferRange } from './audio-cut';
+import { exciseAudioBufferRange, isSilentLabel } from './audio-cut';
 import { t } from '@/i18n';
 
 export interface MixerAnnotationTierView {
@@ -35,6 +35,16 @@ export function findPreferredPhoneTierIndex(tiers: readonly MixerAnnotationTierV
   if (!tiers.length) return 0;
   const phoneIdx = tiers.findIndex((t) => isPhoneTierName(t.name));
   return phoneIdx >= 0 ? phoneIdx : 0;
+}
+
+/** Automatic alignment needs usable phones. The manual editor's first-tier fallback may be a speech mask. */
+export function findAlignedPhoneTier(tiers: readonly MixerAnnotationTierView[]): { index: number; count: number } | null {
+  for (const [index, tier] of tiers.entries()) {
+    if (!isPhoneTierName(tier.name)) continue;
+    const count = tier.intervals.filter((iv) => iv.xmax > iv.xmin && !isSilentLabel(iv.text)).length;
+    if (count) return { index, count };
+  }
+  return null;
 }
 
 export function extractIntervalTiers(grid: TextGridDocument | null | undefined): MixerAnnotationTierView[] {
