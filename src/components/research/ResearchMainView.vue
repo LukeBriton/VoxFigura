@@ -8185,10 +8185,13 @@ onBeforeUnmount(() => {
             <div class="p-head">
               <span>{{ t('research.main.ui.tractHead') }}</span>
               <div class="rm-head-acts">
-                <button v-if="displayedTractFrames?.length" type="button" class="btn xs"
+                <button v-if="displayedTractFrames?.length || followImportedTract" type="button" class="btn xs"
                   :class="{ active: followImportedTract }" :aria-pressed="followImportedTract"
-                  :title="t('research.main.ui.followTrajTitle')"
-                  @click="followImportedTract = !followImportedTract">{{ followingSynthesis ? t('research.main.ui.synthTrajBtn') : t('research.main.ui.recTrajBtn') }}</button>
+                  :title="displayedTractFrames?.length ? t('research.main.ui.followTrajTitle') : t('research.main.ui.followEmptyNote')"
+                  @click="followImportedTract = !followImportedTract">
+                  {{ !displayedTractFrames?.length ? t('research.main.ui.followTrajBtn')
+                    : followingSynthesis ? t('research.main.ui.synthTrajBtn') : t('research.main.ui.recTrajBtn') }}
+                </button>
                 <span v-if="SPEAKER_OPTIONS.length <= 1" class="tree-tag mono" :title="t('research.main.ui.vtlModelTitle')">
                   {{ speakerModel }}
                 </span>
@@ -8276,7 +8279,9 @@ onBeforeUnmount(() => {
 
                 <div class="rm-tract-params-body">
                   <div v-if="followImportedTract" class="rm-tract-readonly-note">
-                    {{ t('research.main.ui.followLockNote', { mode: followingSynthesis ? t('research.main.ui.synthTrajBtn') : t('research.main.ui.recTrajBtn') }) }}
+                    {{ displayedTractFrames?.length
+                      ? t('research.main.ui.followLockNote', { mode: followingSynthesis ? t('research.main.ui.synthTrajBtn') : t('research.main.ui.recTrajBtn') })
+                      : t('research.main.ui.followEmptyNote') }}
                   </div>
                   <fieldset class="rm-tract-fieldset" :disabled="followImportedTract || store.isPlaying.value">
                     <div class="param-grid-2">
@@ -8319,7 +8324,7 @@ onBeforeUnmount(() => {
                     type="button"
                     class="btn xs"
                     style="width: 100%"
-                    :disabled="Boolean(importedTractParams)"
+                    :disabled="followImportedTract || store.isPlaying.value || Boolean(importedTractParams)"
                     @click="resetSelectedPhonemePose"
                   >
                     <IconSvg name="refresh" :size="11" />

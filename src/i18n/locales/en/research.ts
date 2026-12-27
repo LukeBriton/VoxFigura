@@ -3594,6 +3594,8 @@ const research: Record<ResearchMessageKey, string> = {
   "research.main.ui.auditionConsTitle": "Audition [a{sym}a]",
   "research.main.ui.tractHead": "Vocal Tract",
   "research.main.ui.followTrajTitle": "Follow vocal-tract trajectory at playhead",
+  "research.main.ui.followTrajBtn": "Follow",
+  "research.main.ui.followEmptyNote": "No trajectory to preview. You can still turn off \"Follow\".",
   "research.main.ui.synthTrajBtn": "Synth Traj",
   "research.main.ui.recTrajBtn": "Rec Traj",
   "research.main.ui.vtlModelTitle": "VTL speaker anatomy model",

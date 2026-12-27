@@ -3592,6 +3592,8 @@ const research = {
   "research.main.ui.auditionConsTitle": "试听 [a{sym}a]",
   "research.main.ui.tractHead": "声道剖面",
   "research.main.ui.followTrajTitle": "按播放头查看当前音源的声道轨迹",
+  "research.main.ui.followTrajBtn": "轨迹跟随",
+  "research.main.ui.followEmptyNote": "暂无可预览的轨迹，可随时关闭「轨迹跟随」。",
   "research.main.ui.synthTrajBtn": "合成轨迹",
   "research.main.ui.recTrajBtn": "录音轨迹",
   "research.main.ui.vtlModelTitle": "VTL 说话人解剖模型",

@@ -3594,6 +3594,8 @@ const research: Record<ResearchMessageKey, string> = {
   "research.main.ui.auditionConsTitle": "[a{sym}a] を試聴",
   "research.main.ui.tractHead": "声道断面",
   "research.main.ui.followTrajTitle": "再生ヘッドに合わせて現在の音源の声道軌跡を追従表示",
+  "research.main.ui.followTrajBtn": "軌跡追従",
+  "research.main.ui.followEmptyNote": "プレビューできる軌跡がありません。「軌跡追従」はオフにできます。",
   "research.main.ui.synthTrajBtn": "合成軌跡",
   "research.main.ui.recTrajBtn": "録音軌跡",
   "research.main.ui.vtlModelTitle": "VTL 話者解剖モデル",
