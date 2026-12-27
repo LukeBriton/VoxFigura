@@ -49,7 +49,8 @@ const emit = defineEmits<{
 
 const plot = ref<HTMLElement | null>(null);
 const canvas = ref<HTMLCanvasElement | null>(null);
-const inlineInputRef = ref<HTMLInputElement | null>(null);
+// The lane v-for collects refs in an array even though only the active cell mounts an input.
+const inlineInputRef = ref<HTMLInputElement[]>([]);
 
 const decodedDuration = ref(0);
 const status = ref<'loading' | 'rendered' | 'error'>('loading');
@@ -439,9 +440,12 @@ function openCellEditor(lane: AlignmentLane, intervalIndex: number, interval: Te
     xmax: interval.xmax,
     value: displayLabel(lane.kind, interval.text),
   };
+  const cell = editingCell.value;
   void nextTick(() => {
-    inlineInputRef.value?.focus();
-    inlineInputRef.value?.select();
+    if (editingCell.value !== cell) return;
+    const input = inlineInputRef.value[0];
+    input?.focus();
+    input?.select();
   });
 }
 

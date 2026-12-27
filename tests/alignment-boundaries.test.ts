@@ -1,8 +1,18 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { SAMPLE_RATE_HZ, type TextGridDocument } from '@vocalcut/core';
 import { alignmentBoundaries, alignmentLanes, alignmentSample, relocateAlignmentBoundary } from '@/components/research/alignment-boundaries';
 
 describe('reconstruction TextGrid boundary editing', () => {
+  it('focuses and selects the active inline editor from the lane loop after rendering', () => {
+    const source = readFileSync('src/components/research/ReconstructionAlignment.vue', 'utf8');
+    const open = source.slice(source.indexOf('function openCellEditor('), source.indexOf('function commitCellEdit('));
+    // Vue collects refs in v-for even when the nested v-if mounts just one input.
+    expect(source).toContain('ref="inlineInputRef"');
+    expect(open).toMatch(/nextTick\([\s\S]*inlineInputRef\.value\[0\]/);
+    expect(open).toMatch(/input\?\.focus\(\)[\s\S]*input\?\.select\(\)/);
+  });
+
   it('moves a shared syllable boundary and both adjacent phones to the same sample while protecting the next phone', () => {
     const grid: TextGridDocument = { xmin: 0, xmax: .8, tiers: [
       { kind: 'IntervalTier', name: 'syllables', xmin: 0, xmax: .8, intervals: [
