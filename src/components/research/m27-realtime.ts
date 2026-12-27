@@ -126,6 +126,8 @@ export interface RealtimeStopResult {
   synthPcm16k: Float32Array;
   synthSampleRate: number;
   m27RowsPa: number[][];
+  /** Start of the first complete control/synthesis frame relative to the mic, in 16 kHz samples. */
+  firstFrameOffset16k?: number;
   durationSec: number;
 }
 
@@ -147,6 +149,17 @@ const MAX_RECORD_SAMPLES = TARGET_SR * 60; // 60 s recording cap
 const PLAYBACK_BUFFER_SEC = 0.120;
 const SCHEDULE_LEAD_SEC = 0.005;
 const PLAYBACK_FADE_SEC = 0.005;
+
+function synthPrefixSamples(offset16k: number, sampleRate: number): number {
+  return Math.round(offset16k * sampleRate / TARGET_SR);
+}
+
+export function realtimeRecordingEligibility(captured: RealtimeStopResult) {
+  const mic = captured.micPcm16k.length >= TARGET_SR * 0.35;
+  const sr = captured.synthSampleRate || TARGET_SR;
+  const prefix = synthPrefixSamples(captured.firstFrameOffset16k ?? 0, sr);
+  return { mic, synth: mic && captured.synthPcm16k.length - prefix >= Math.round(sr * 0.1) };
+}
 
 const WORKLET_CODE = `
 class VocalCutLiveMicProcessor extends AudioWorkletProcessor {
@@ -526,6 +539,8 @@ export class M27RealtimeController {
   private readonly resampler = new AntiAliasingResampler(TARGET_SR, 7200);
 
   // Recorded history (capped at 60 s; only populated when keepRecording === true)
+  private recordingEpoch = 0;
+  private recordingStart16k = 0;
   private micChunks: Float32Array[] = [];
   private micTotalSamples = 0;
   private synthChunks: Float32Array[] = [];
@@ -592,14 +607,18 @@ export class M27RealtimeController {
       this.consecutiveErrors = 0;
       this.backoffUntilMs = 0;
     }
-    if (prevKeep && !this.options.keepRecording) {
-      this.micChunks = [];
-      this.micTotalSamples = 0;
-      this.synthChunks = [];
-      this.synthTotalSamples = 0;
-      this.synthSampleRate = TARGET_SR;
-      this.recordedRows = [];
-    }
+    if (prevKeep !== Boolean(this.options.keepRecording)) this.resetRecording();
+  }
+
+  private resetRecording(): void {
+    this.recordingEpoch++;
+    this.recordingStart16k = this.capturedSamples;
+    this.micChunks = [];
+    this.micTotalSamples = 0;
+    this.synthChunks = [];
+    this.synthTotalSamples = 0;
+    this.synthSampleRate = TARGET_SR;
+    this.recordedRows = [];
   }
 
   private stopScheduledAudio(): void {
@@ -687,12 +706,7 @@ export class M27RealtimeController {
       this.emittedThroughFrame = 0;
       this.skippedInputFrames = 0;
       this.resampler.reset();
-      this.micChunks = [];
-      this.micTotalSamples = 0;
-      this.synthChunks = [];
-      this.synthTotalSamples = 0;
-      this.synthSampleRate = TARGET_SR;
-      this.recordedRows = [];
+      this.resetRecording();
       this.nextPlayTime = 0;
       this.prevGain = null;
       this.playbackRestarts = 0;
@@ -810,6 +824,42 @@ export class M27RealtimeController {
     void this.dispatchStep(window, emitFrames, coreEndFrame, profile.lookahead, capturedAt);
   }
 
+  private recordStep(
+    data: RealtimeStepPayload,
+    audio: Float32Array | undefined,
+    emitFrames: number,
+    coreEndFrame: number,
+  ): void {
+    // Lookahead can put even a newly requested core before this take. Keep only
+    // whole target frames inside the mic interval, including its 60 s cutoff.
+    const origin = Math.ceil(this.recordingStart16k / HOP_16K);
+    const coreStart = coreEndFrame - emitFrames;
+    const start = Math.max(origin, coreStart);
+    const end = Math.min(coreEndFrame, Math.floor((this.recordingStart16k + this.micTotalSamples) / HOP_16K));
+    if (start >= end || (data.emit_frames != null && data.emit_frames !== emitFrames)) return;
+
+    // Each track must be continuous from the first eligible frame. Never close a
+    // hole by moving later frames earlier, even if the other track is complete.
+    const rows = data.m27_50hz_pa;
+    if (Array.isArray(rows) && rows.length === emitFrames && start === origin + this.recordedRows.length) {
+      this.recordedRows.push(...rows.slice(start - coreStart, end - coreStart));
+    }
+
+    if (!audio) return;
+    const sr = data.audio_sr ?? TARGET_SR;
+    const hop = sr / 50;
+    const overlap = data.overlap_left_samples ?? 0;
+    if (!Number.isInteger(hop) || hop <= 0 || !Number.isInteger(overlap) || overlap < 0) return;
+    if (audio.length !== overlap + emitFrames * hop) return;
+    if (this.synthTotalSamples > 0 && sr !== this.synthSampleRate) return;
+    if ((start - origin) * hop !== this.synthTotalSamples) return;
+
+    const samples = audio.slice(overlap + (start - coreStart) * hop, overlap + (end - coreStart) * hop);
+    this.synthSampleRate = sr;
+    this.synthChunks.push(samples);
+    this.synthTotalSamples += samples.length;
+  }
+
   private async dispatchStep(
     window: Float32Array,
     emitFrames: number,
@@ -821,6 +871,7 @@ export class M27RealtimeController {
     this.inFlight = true;
     const tReq = performance.now();
     const opts = { ...this.options };
+    const recordingEpoch = this.recordingEpoch;
 
     // Quick RMS meter on latest emit slice
     const meterEnd = window.length - lookahead * HOP_16K;
@@ -888,12 +939,6 @@ export class M27RealtimeController {
         this.topology3D = decodeTract3DTopology(data.tract_3d.topology);
       }
 
-      if (opts.keepRecording && Array.isArray(data.m27_50hz_pa) && this.recordedRows.length < 3000) {
-        for (const row of data.m27_50hz_pa) {
-          if (this.recordedRows.length < 3000) this.recordedRows.push(row);
-        }
-      }
-
       // Schedule synthesized audio with overlap crossfade if enabled
       let playbackDelayMs: number | null = null;
       const localAudio = data.audioFloat32 ?? (data.pcm16le_base64 ? base64ToFloat32Int16(data.pcm16le_base64) : undefined);
@@ -906,18 +951,9 @@ export class M27RealtimeController {
         }
         const playTime = this.scheduleAudioChunk(floats, sr, ovSamples, capturedAt);
         if (playTime !== null) playbackDelayMs = Math.round((playTime - capturedAt) * 1000);
-        // Append core non-overlapped samples to recorded live synth buffer only when keepRecording is enabled
-        if (this.options.keepRecording) {
-          if (this.synthTotalSamples === 0 && sr > 0) this.synthSampleRate = sr;
-          const maxSynthSamples = this.synthSampleRate * 60;
-          if (this.synthTotalSamples < maxSynthSamples) {
-            const core = ovSamples > 0 ? floats.subarray(ovSamples) : floats;
-            const remain = maxSynthSamples - this.synthTotalSamples;
-            const keep = core.length > remain ? core.subarray(0, remain) : core;
-            this.synthChunks.push(keep.slice());
-            this.synthTotalSamples += keep.length;
-          }
-        }
+      }
+      if (opts.keepRecording && this.options.keepRecording && recordingEpoch === this.recordingEpoch) {
+        this.recordStep(data, this.options.synthesizeAudio ? localAudio : undefined, emitFrames, coreEndFrame);
       }
 
       const roundTripMs = Math.round(performance.now() - tReq);
@@ -1019,9 +1055,9 @@ export class M27RealtimeController {
   stop(): RealtimeStopResult {
     this.releaseCaptureResources();
 
-    const join = (chunks: Float32Array[], total: number): Float32Array => {
-      const out = new Float32Array(total);
-      let off = 0;
+    const join = (chunks: Float32Array[], total: number, prefix = 0): Float32Array => {
+      const out = new Float32Array(prefix + total);
+      let off = prefix;
       for (const c of chunks) {
         out.set(c, off);
         off += c.length;
@@ -1029,21 +1065,20 @@ export class M27RealtimeController {
       return out;
     };
     const micPcm16k = join(this.micChunks, this.micTotalSamples);
-    const synthPcm16k = join(this.synthChunks, this.synthTotalSamples);
+    // Keep mic sample zero intact. Only the incomplete first frame needs alignment silence.
+    const firstFrameOffset16k = Math.ceil(this.recordingStart16k / HOP_16K) * HOP_16K - this.recordingStart16k;
     const synthSampleRate = this.synthSampleRate;
+    const prefix = this.synthTotalSamples ? synthPrefixSamples(firstFrameOffset16k, synthSampleRate) : 0;
+    const synthPcm16k = join(this.synthChunks, this.synthTotalSamples, prefix);
     const rows = this.recordedRows;
-    this.micChunks = [];
-    this.synthChunks = [];
-    this.recordedRows = [];
-    this.micTotalSamples = 0;
-    this.synthTotalSamples = 0;
-    this.synthSampleRate = TARGET_SR;
+    this.resetRecording();
 
     return {
       micPcm16k,
       synthPcm16k,
       synthSampleRate,
       m27RowsPa: rows,
+      firstFrameOffset16k,
       durationSec: micPcm16k.length / TARGET_SR,
     };
   }

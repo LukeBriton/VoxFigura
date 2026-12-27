@@ -59,6 +59,7 @@ import {
   decodeTract3DFrame,
   encodeFloat32ToWavFile,
   prepareRealtimeSpeakerReference,
+  realtimeRecordingEligibility,
   warmUpRealtimeModels,
   type DecodedTract3DFrame,
   type RealtimeDelayTargetMs,
@@ -2914,7 +2915,8 @@ function stopRealtimeMode(preserveCapture = liveKeepRecording.value) {
   if (!ctrl) return;
 
   const captured = ctrl.stop();
-  if (!preserveCapture || captured.durationSec < 0.35) {
+  const eligible = realtimeRecordingEligibility(captured);
+  if (!preserveCapture || !eligible.mic) {
     status.value = preserveCapture
       ? t('research.m27.stLiveStopShort')
       : t('research.m27.stLiveStopNoKeep');
@@ -2926,7 +2928,7 @@ function stopRealtimeMode(preserveCapture = liveKeepRecording.value) {
   const micFile = encodeFloat32ToWavFile(captured.micPcm16k, 16000, `${t('research.m27.liveMicPrefix')}_${stamp}.wav`);
   chooseFile(micFile, true);
   const synthSr = captured.synthSampleRate || 16000;
-  if (captured.synthPcm16k.length >= Math.round(synthSr * 0.1)) {
+  if (eligible.synth) {
     const synthFile = encodeFloat32ToWavFile(captured.synthPcm16k, synthSr, `${t('research.m27.liveSynthPrefix')}_${stamp}.wav`);
     replaceM27Url('neural', URL.createObjectURL(synthFile));
     outputs.value = { ...outputs.value, neural: synthFile };
@@ -2974,8 +2976,13 @@ watch(liveDelayTargetMs, (delayMs) => {
   try { localStorage.setItem(liveDelayStorageKey, String(delayMs)); } catch { /* Keep the session selection. */ }
 });
 
+// Apply each recording boundary before another capture block or an asynchronous speaker update.
+watch(liveKeepRecording, (keepRecording) => {
+  liveController?.updateOptions({ keepRecording });
+}, { flush: 'sync' });
+
 watch(
-  [liveTractGeometry, liveHead3D, liveUseTimbreModel, liveSynthAudio, liveKeepRecording, speakerChoice, speakerFile],
+  [liveTractGeometry, liveHead3D, liveUseTimbreModel, liveSynthAudio, speakerChoice, speakerFile],
   async () => {
     if (!liveActive.value || !liveController) return;
     const spkKey = await syncLiveSpeakerReference();
@@ -2984,7 +2991,6 @@ watch(
       includeTract3D: liveHead3D.value,
       useTimbreModel: liveUseTimbreModel.value,
       synthesizeAudio: liveSynthAudio.value,
-      keepRecording: liveKeepRecording.value,
       speakerMode: getLiveSpeakerMode(),
       speakerKey: spkKey,
     });
